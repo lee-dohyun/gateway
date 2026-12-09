@@ -105,6 +105,36 @@ spring:
                   filters:
                   - RedirectTo=302, https://keycloak.posselect.com
                   uri: no://op
+               # 공개 블로그 사용자명 열거(/wp-json/wp/v2/users)와 버전 파일(/readme.html)을 게이트웨이에서 404 차단하고,
+               # 로그인 대입(POST /wp-login.php)에 admin/partner 로그인과 동일한 IP 레이트리밋(5회/10초당 1회)을 건다(gateway#386).
+               # 반드시 아래 wordpress 라우트보다 앞에 두어야 한다(WordpressSecurityRouteTest 고정).
+               -  id: wordpress-block-info-leak
+                  predicates:
+                  - Host=blog.leedohyun.com,wordpress.leedohyun.com
+                  - Path=/wp-json/wp/v2/users,/wp-json/wp/v2/users/**,/readme.html
+                  filters:
+                  - SetStatus=404
+                  uri: no://op
+               -  id: wordpress-block-rest-route-users
+                  predicates:
+                  - Host=blog.leedohyun.com,wordpress.leedohyun.com
+                  - Query=rest_route,.*users.*
+                  filters:
+                  - SetStatus=404
+                  uri: no://op
+               -  id: wordpress-login-ratelimit
+                  predicates:
+                  - Host=blog.leedohyun.com,wordpress.leedohyun.com
+                  - Path=/wp-login.php,/wp-login.php/**
+                  - Method=POST
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 1
+                       redis-rate-limiter.requestedTokens: 10
+                       redis-rate-limiter.burstCapacity: 50
+                       key-resolver: "#{@ipKeyResolver}"
+                  uri: http://wordpress-service:80
                -  id: wordpress
                   predicates:
                   - Host=blog.leedohyun.com,wordpress.leedohyun.com
