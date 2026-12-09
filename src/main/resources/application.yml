@@ -109,10 +109,19 @@ spring:
                   predicates:
                   - Host=blog.leedohyun.com,wordpress.leedohyun.com
                   uri: http://wordpress-service:80
+               # static.leedohyun.com / static.posselect.com 은 공개 정적 자산 읽기 전용 프록시다.
+               # MinIO 익명 정책이 none 이더라도 심층방어로 쓰기 메서드 자체를 게이트웨이에서 405 차단한다(gateway#382).
                -  id: minio-api
                   predicates:
                   - Host=static.leedohyun.com
+                  - Method=GET,HEAD
                   uri: http://minio.minio.svc.cluster.local:9000
+               -  id: minio-api-block-write
+                  predicates:
+                  - Host=static.leedohyun.com
+                  filters:
+                  - SetStatus=405
+                  uri: no://op
                -  id: minio-console
                   predicates:
                   - Host=minio.leedohyun.com,minio.posselect.com
@@ -123,7 +132,14 @@ spring:
                -  id: shop-static-assets
                   predicates:
                   - Host=static.posselect.com
+                  - Method=GET,HEAD
                   uri: http://minio.minio.svc.cluster.local:9000
+               -  id: shop-static-assets-block-write
+                  predicates:
+                  - Host=static.posselect.com
+                  filters:
+                  - SetStatus=405
+                  uri: no://op
                -  id: cdn-alias
                   predicates:
                   - Host=image.posselect.com
@@ -235,10 +251,22 @@ spring:
                   filters:
                   - PreserveHostHeader
                   uri: http://customer-front.customer.svc.cluster.local:3000
+               # 보조 호스트(home/www) 경유 /api/auth/** 호출도 customer 호스트와 동일한 레이트리밋·서킷브레이커를
+               # 적용해 인증 API 레이트리밋 우회를 막는다(gateway#382).
                -  id: auth-api-home
                   predicates:
                   - Host=home.posselect.com,www.posselect.com
                   - Path=/api/auth/**
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 10
+                       redis-rate-limiter.burstCapacity: 20
+                       key-resolver: "#{@ipKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: authCircuitBreaker
+                       fallbackUri: forward:/fallback
                   uri: http://auth-api.customer.svc.cluster.local:8080
                # 메인 페이지 상품 카드의 찜 하트가 이 호스트에서 /api/wishlists/** 를 호출한다(gateway#304).
                # 아래 store-front-block-write 의 "재검토 트리거 ①"대로, 차단 규칙은 그대로 두고 이 경로만
@@ -328,10 +356,21 @@ spring:
                   uri: http://order-api.customer.svc.cluster.local:8080
                # /api/auth/me/grade: 장바구니가 결제 전에 회원 등급 할인을 안내한다(gateway#81).
                # 이 호스트는 optional-auth 라 비로그인 요청에는 X-User-Id 가 붙지 않고 auth.api 가 401 을 준다.
+               # 다른 auth-api 라우트와 동일한 IP 레이트리밋·서킷브레이커를 적용한다(gateway#382).
                -  id: auth-api-addresses-product
                   predicates:
                   - Host=product.posselect.com
                   - Path=/api/auth/addresses/**,/api/auth/me/grade
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 10
+                       redis-rate-limiter.burstCapacity: 20
+                       key-resolver: "#{@ipKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: authCircuitBreaker
+                       fallbackUri: forward:/fallback
                   uri: http://auth-api.customer.svc.cluster.local:8080
                # 2026-08-14 보안 사고 대응(Redmine msa #155): product-front도 자체 POST
                # 핸들러/Server Action이 없어(전부 product-api/order-api/auth-api-addresses-
