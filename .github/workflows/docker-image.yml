@@ -15,6 +15,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # ubuntu-latest 가 ubuntu-26.04 로 바뀌며 기본 JDK 가 올라가 Gradle 8.14 가 빌드 스크립트 단계에서
+      # "Unsupported class file major version 69" 로 실패한다(gateway#374).
+      # 러너 기본값에 기대지 말고 pr-check.yml·order.api·product.api 와 같은 JDK 21 로 고정한다.
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
