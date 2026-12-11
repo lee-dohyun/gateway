@@ -25,6 +25,13 @@ public class GatewaySecurityProperties {
     private List<String> homeHosts = List.of();
 
     /**
+     * 검색엔진 색인을 차단할 비공개/관리 호스트 목록(gateway#370).
+     * 여기에 포함된 호스트는 모든 응답에 {@code X-Robots-Tag: noindex, nofollow} 를 붙이고,
+     * {@code GET/HEAD /robots.txt} 요청에는 인증·프록시 없이 {@code Disallow: /} 를 200 으로 응답한다.
+     */
+    private List<String> noindexHosts = List.of();
+
+    /**
      * 인증 실패 시 리다이렉트할 로그인 페이지 URL. 원래 가려던 경로는 redirect_uri 쿼리파라미터로
      * 붙여서 로그인 성공 후 그 경로로 돌아갈 수 있게 한다(customer.front 로그인 페이지가 이미 지원).
      */
@@ -63,6 +70,14 @@ public class GatewaySecurityProperties {
 
     public void setHomeHosts(List<String> homeHosts) {
         this.homeHosts = homeHosts;
+    }
+
+    public List<String> getNoindexHosts() {
+        return noindexHosts;
+    }
+
+    public void setNoindexHosts(List<String> noindexHosts) {
+        this.noindexHosts = noindexHosts;
     }
 
     public String getLoginUrl() {

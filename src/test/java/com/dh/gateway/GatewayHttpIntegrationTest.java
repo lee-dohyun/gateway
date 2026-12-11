@@ -79,6 +79,7 @@ class GatewayHttpIntegrationTest {
     private static final String HOME = "home.posselect.com";
     private static final String WWW = "www.posselect.com";
     private static final String ADMIN = "admin.posselect.com";
+    private static final String PARTNER = "partner.posselect.com";
     private static final String UPSTREAM_HEADER = "X-Test-Upstream";
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -372,5 +373,77 @@ class GatewayHttpIntegrationTest {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.headers['x-test-upstream']").isEqualTo("store-front.customer.svc.cluster.local");
+    }
+
+    @Test
+    void 비공개_호스트의_robots_txt는_인증_없이_200_Disallow를_응답하고_백엔드에_닿지_않는다() {
+        for (String host : List.of(CUSTOMER, PARTNER, ADMIN,
+                "monitoring.posselect.com", "keycloak.posselect.com",
+                "minio.posselect.com", "minio.leedohyun.com")) {
+            client.get().uri("/robots.txt").header("Host", host)
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectHeader().contentTypeCompatibleWith("text/plain")
+                    .expectHeader().valueEquals("X-Robots-Tag", "noindex, nofollow")
+                    .expectBody(String.class).isEqualTo("User-agent: *\nDisallow: /\n");
+
+            client.head().uri("/robots.txt").header("Host", host)
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectHeader().contentTypeCompatibleWith("text/plain")
+                    .expectHeader().valueEquals("X-Robots-Tag", "noindex, nofollow");
+        }
+
+        assertThat(ARRIVED).isEmpty();
+    }
+
+    @Test
+    void 비공개_호스트의_일반_응답과_리다이렉트_모두_X_Robots_Tag가_붙는다() {
+        client.get().uri("/").header("Host", CUSTOMER)
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.FOUND)
+                .expectHeader().valueEquals("X-Robots-Tag", "noindex, nofollow");
+
+        client.get().uri("/login").header("Host", CUSTOMER)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Robots-Tag", "noindex, nofollow");
+
+        for (String host : List.of(PARTNER, ADMIN)) {
+            client.get().uri("/").header("Host", host)
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectHeader().valueEquals("X-Robots-Tag", "noindex, nofollow");
+        }
+    }
+
+    @Test
+    void 공개_호스트는_robots_txt가_백엔드로_전달되고_X_Robots_Tag가_붙지_않는다() {
+        for (String host : List.of(WWW, PRODUCT)) {
+            client.get().uri("/robots.txt").header("Host", host)
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectHeader().doesNotExist("X-Robots-Tag");
+
+            client.get().uri("/").header("Host", host)
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectHeader().doesNotExist("X-Robots-Tag");
+        }
+
+        assertThat(ARRIVED).contains(
+                "store-front.customer.svc.cluster.local/robots.txt",
+                "product-front.customer.svc.cluster.local/robots.txt");
+    }
+
+    @Test
+    void 비공개_호스트의_POST_robots_txt는_쓰기_차단에_걸려_403이다() {
+        client.post().uri("/robots.txt").header("Host", CUSTOMER)
+                .header("Cookie", "ACCESS_TOKEN=" + validToken())
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectHeader().valueEquals("X-Robots-Tag", "noindex, nofollow");
+
+        assertThat(ARRIVED).isEmpty();
     }
 }
