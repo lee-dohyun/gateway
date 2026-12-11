@@ -446,4 +446,41 @@ class GatewayHttpIntegrationTest {
 
         assertThat(ARRIVED).isEmpty();
     }
+
+    @Test
+    void 모든_호스트에서_비인증_CSP_위반_리포트는_204를_반환하고_백엔드에_닿지_않는다() {
+        String report = """
+                {"csp-report":{"document-uri":"https://www.posselect.com/","violated-directive":"script-src","blocked-uri":"http://evil.example/x.js"}}
+                """;
+        for (String host : List.of(WWW, CUSTOMER, PRODUCT, ADMIN, PARTNER, "keycloak.posselect.com")) {
+            client.post().uri("/api/csp-report")
+                    .header("Host", host)
+                    .header("Content-Type", "application/csp-report")
+                    .bodyValue(report)
+                    .exchange()
+                    .expectStatus().isNoContent();
+        }
+
+        assertThat(ARRIVED).isEmpty();
+    }
+
+    @Test
+    void CSP_위반_리포트가_16KB를_초과하면_413이고_잘못된_JSON이면_400이다() {
+        String oversized = "{\"csp-report\":{\"blocked-uri\":\"" + "x".repeat(17_000) + "\"}}";
+        client.post().uri("/api/csp-report")
+                .header("Host", WWW)
+                .header("Content-Type", "application/csp-report")
+                .bodyValue(oversized)
+                .exchange()
+                .expectStatus().isEqualTo(413);
+
+        client.post().uri("/api/csp-report")
+                .header("Host", WWW)
+                .header("Content-Type", "application/csp-report")
+                .bodyValue("not-json")
+                .exchange()
+                .expectStatus().isBadRequest();
+
+        assertThat(ARRIVED).isEmpty();
+    }
 }
