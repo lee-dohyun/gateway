@@ -43,6 +43,8 @@ class JwtAuthenticationFilterPublicPathTest {
             "/api/agreements?type=terms",
             // 약관 페이지 본문(모달 밖 독립 URL) + 그 페이지가 SSR에서 자기 호스트로 다시 호출하는 API
             "/terms", "/privacy",
+            // 검색 크롤러가 로그인 리다이렉트 없이 Disallow: / 를 읽어야 한다(gateway#370)
+            "/robots.txt",
     })
     void 로그인_전_공개_경로는_쿠키가_없어도_통과한다(String path) {
         AtomicBoolean forwarded = new AtomicBoolean(false);

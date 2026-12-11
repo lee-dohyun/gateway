@@ -70,7 +70,10 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     // 클러스터 내부 auth-api의 GET /api/auth/agreements를 프록시해 이용약관/개인정보처리방침
                     // 본문만 돌려준다(사용자 데이터 없음, home.posselect.com 경유로는 이미 비인증 공개).
                     // 회원가입 폼의 약관 모달이 로그인 전에 브라우저에서 직접 호출하므로 공개가 필요하다.
-                    "/api/agreements");
+                    "/api/agreements",
+                    // /robots.txt: 비공개 호스트의 검색 크롤러 차단 지시(gateway#370).
+                    // 필터 순서 변경이 있더라도 로그인 리다이렉트(302)에 걸리지 않도록 공개 경로로 고정한다.
+                    "/robots.txt");
     private static final List<String> PUBLIC_PATH_PREFIXES =
             // /icon.svg: Next.js App Router의 파일 기반 favicon 라우트(app/icon.svg) — 로그인 전
             // 페이지(/login 등)도 <link rel="icon">으로 이걸 참조하는데 빠져 있어서 비로그인 사용자는
