@@ -552,4 +552,47 @@ class GatewayHttpIntegrationTest {
                 .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
                 .jsonPath("$.headers['x-user-id']").doesNotExist();
     }
+
+    @Test
+    void 인증된_1대1문의_API는_customer_호스트에서_쓰기_차단보다_먼저_auth_api에_닿고_신원헤더를_전달한다() {
+        String token = validToken();
+        client.get().uri("/api/inquiries/me").header("Host", CUSTOMER)
+                .header("Cookie", "ACCESS_TOKEN=" + token)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.method").isEqualTo("GET")
+                .jsonPath("$.headers['x-test-upstream']").isEqualTo("auth-api.customer.svc.cluster.local")
+                .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1")
+                .jsonPath("$.headers['authorization']").isEqualTo("Bearer " + token);
+
+        client.post().uri("/api/inquiries").header("Host", CUSTOMER)
+                .header("Cookie", "ACCESS_TOKEN=" + token)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.method").isEqualTo("POST")
+                .jsonPath("$.headers['x-test-upstream']").isEqualTo("auth-api.customer.svc.cluster.local")
+                .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1")
+                .jsonPath("$.headers['authorization']").isEqualTo("Bearer " + token);
+    }
+
+    @Test
+    void 비인증_1대1문의_API는_customer_호스트에서_로그인_302로_차단된다() {
+        client.get().uri("/api/inquiries/me").header("Host", CUSTOMER)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.FOUND)
+                .expectHeader().valueEquals("Location",
+                        "https://customer.posselect.com/login?redirect_uri=https%3A%2F%2Fcustomer.posselect.com%2Fapi%2Finquiries%2Fme");
+
+        client.post().uri("/api/inquiries").header("Host", CUSTOMER)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.FOUND);
+
+        assertThat(ARRIVED).isEmpty();
+    }
 }
