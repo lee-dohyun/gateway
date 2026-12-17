@@ -282,10 +282,29 @@ spring:
                        name: productCircuitBreaker
                        fallbackUri: forward:/fallback
                   uri: http://product-api.customer.svc.cluster.local:8080
+               # 마이페이지의 1:1 고객 문의 작성·조회가 이 호스트에서 /api/inquiries/** 를 호출한다(gateway#335).
+               # customer.posselect.com 은 protected host 라 로그인이 강제되고, 게이트웨이가
+               # 검증 후 Authorization: Bearer 와 X-User-Id 를 주입한다 — auth.api 의 InquiryController 가 JWT 를 재검증.
+               # 반드시 아래 customer-front-block-write 보다 앞에 있어야 POST 가 403 으로 막히지 않는다.
+               -  id: auth-api-inquiries-customer
+                  predicates:
+                  - Host=customer.posselect.com
+                  - Path=/api/inquiries/**
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 10
+                       redis-rate-limiter.burstCapacity: 20
+                       key-resolver: "#{@userKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: authCircuitBreaker
+                       fallbackUri: forward:/fallback
+                  uri: http://auth-api.customer.svc.cluster.local:8080
                # 2026-08-14 보안 사고 대응(Redmine msa #155): customer-front도 store-front와
                # 마찬가지로 자체 POST 라우트 핸들러/Server Action이 전혀 없어(전부 auth-api/
                # order-api-customer가 처리) 같은 완화책 적용. /api/auth/**, /api/orders/**,
-               # /api/wishlists/**, /api/reviews/** 는 위 라우트들이 먼저 채가므로 영향 없음.
+               # /api/wishlists/**, /api/reviews/**, /api/inquiries/** 는 위 라우트들이 먼저 채가므로 영향 없음.
                -  id: customer-front-block-write
                   predicates:
                   - Host=customer.posselect.com
