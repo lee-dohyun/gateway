@@ -45,6 +45,8 @@ class JwtAuthenticationFilterPublicPathTest {
             "/terms", "/privacy",
             // 검색 크롤러가 로그인 리다이렉트 없이 Disallow: / 를 읽어야 한다(gateway#370)
             "/robots.txt",
+            // 소셜 로그인 콜백·인증 실패 에러 화면(gateway#398) — 미인증 상태로 진입해도 /login으로 302되지 않아야 한다
+            "/auth/error", "/auth/error?reason=token_exchange_failed",
     })
     void 로그인_전_공개_경로는_쿠키가_없어도_통과한다(String path) {
         AtomicBoolean forwarded = new AtomicBoolean(false);
