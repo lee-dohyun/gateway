@@ -76,7 +76,10 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     "/robots.txt",
                     // /api/csp-report: 전 도메인 브라우저의 CSP 위반 리포트 수집(gateway#355).
                     // 비인증 브라우저에서도 302 리다이렉트 없이 204로 수신할 수 있도록 공개 경로로 고정한다.
-                    "/api/csp-report");
+                    "/api/csp-report",
+                    // /auth/error: 소셜 로그인 콜백·인증 실패 시 customer.front가 렌더링하는 사용자용 에러 화면(gateway#398).
+                    // 미인증 상태로 리다이렉트되므로 /login으로 302 루프에 빠지지 않도록 공개 경로로 고정한다.
+                    "/auth/error");
     private static final List<String> PUBLIC_PATH_PREFIXES =
             // /icon.svg: Next.js App Router의 파일 기반 favicon 라우트(app/icon.svg) — 로그인 전
             // 페이지(/login 등)도 <link rel="icon">으로 이걸 참조하는데 빠져 있어서 비로그인 사용자는

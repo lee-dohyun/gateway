@@ -611,4 +611,19 @@ class GatewayHttpIntegrationTest {
 
         assertThat(ARRIVED).isEmpty();
     }
+
+    @Test
+    void 비인증_인증에러_페이지는_로그인_302_없이_customer_front에_닿고_위조_신원_헤더는_제거된다() {
+        // gateway#398: 소셜 로그인 콜백 실패 시 /auth/error?reason=... 로 리다이렉트된 비인증 사용자가
+        // 다시 /login으로 302 루프에 빠지지 않고 customer-front의 에러 화면을 볼 수 있어야 한다.
+        client.get().uri("/auth/error?reason=token_exchange_failed").header("Host", CUSTOMER)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.method").isEqualTo("GET")
+                .jsonPath("$.path").isEqualTo("/auth/error?reason=token_exchange_failed")
+                .jsonPath("$.headers['x-test-upstream']").isEqualTo("customer-front.customer.svc.cluster.local")
+                .jsonPath("$.headers['x-user-id']").doesNotExist();
+    }
 }
