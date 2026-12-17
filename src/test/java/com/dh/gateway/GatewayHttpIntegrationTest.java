@@ -483,4 +483,73 @@ class GatewayHttpIntegrationTest {
 
         assertThat(ARRIVED).isEmpty();
     }
+
+    @Test
+    void 인증된_리뷰_API는_product와_customer_호스트_모두_쓰기_차단보다_먼저_product_api에_닿고_X_User_Id를_전달한다() {
+        for (String host : List.of(PRODUCT, CUSTOMER)) {
+            client.get().uri("/api/reviews/me").header("Host", host)
+                    .header("Cookie", "ACCESS_TOKEN=" + validToken())
+                    .header("X-User-Id", "attacker")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.method").isEqualTo("GET")
+                    .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
+                    .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1");
+
+            client.post().uri("/api/reviews/1/report").header("Host", host)
+                    .header("Cookie", "ACCESS_TOKEN=" + validToken())
+                    .header("X-User-Id", "attacker")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.method").isEqualTo("POST")
+                    .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
+                    .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1");
+
+            client.delete().uri("/api/reviews/1").header("Host", host)
+                    .header("Cookie", "ACCESS_TOKEN=" + validToken())
+                    .header("X-User-Id", "attacker")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.method").isEqualTo("DELETE")
+                    .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
+                    .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1");
+        }
+    }
+
+    @Test
+    void 비인증_리뷰_API는_customer에서는_로그인_302로_차단되고_product에서는_신원헤더_없이_product_api로_전달된다() {
+        client.get().uri("/api/reviews/me").header("Host", CUSTOMER)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.FOUND)
+                .expectHeader().valueEquals("Location",
+                        "https://customer.posselect.com/login?redirect_uri=https%3A%2F%2Fcustomer.posselect.com%2Fapi%2Freviews%2Fme");
+
+        client.post().uri("/api/reviews/1/report").header("Host", CUSTOMER)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.FOUND);
+
+        assertThat(ARRIVED).isEmpty();
+
+        client.get().uri("/api/reviews/me").header("Host", PRODUCT)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
+                .jsonPath("$.headers['x-user-id']").doesNotExist();
+
+        client.post().uri("/api/reviews/1/report").header("Host", PRODUCT)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.method").isEqualTo("POST")
+                .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
+                .jsonPath("$.headers['x-user-id']").doesNotExist();
+    }
 }
