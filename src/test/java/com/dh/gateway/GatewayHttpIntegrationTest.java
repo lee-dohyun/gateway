@@ -322,17 +322,33 @@ class GatewayHttpIntegrationTest {
 
     @Test
     void 프록시가_붙인_전달_헤더는_백엔드까지_전해진다() {
-        // Keycloak·WordPress 는 이 헤더로 자기 바깥 주소를 만든다. Spring Cloud Gateway 4.3 은 trusted-proxies 가
-        // 비면 이 헤더를 전부 떼는데, 그래도 다른 테스트는 전부 통과했다(gateway#247 에서 운영 이미지 대조로 발견).
+        // Keycloak·WordPress·auth-api 는 이 헤더로 자기 바깥 주소를 만든다. Spring Cloud Gateway 4.3+ 는
+        // trusted-proxies 가 비거나(gateway#247) forward-headers-strategy 가 remoteAddress 를 먼저
+        // 덮어쓰면(gateway#395) X-Forwarded-* 를 전부 떼어 버린다.
         client.get().uri("/realms/customer/.well-known/openid-configuration")
                 .header("Host", "keycloak.posselect.com")
                 .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-For", "198.51.100.42")
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.headers['x-test-upstream']").isEqualTo("keycloak-service.keycloak.svc.cluster.local")
                 .jsonPath("$.headers['x-forwarded-host']").isEqualTo("keycloak.posselect.com")
                 .jsonPath("$.headers['x-forwarded-proto']").value(org.hamcrest.Matchers.startsWith("https"));
+
+        client.get().uri("/api/auth/callback?code=c&state=s")
+                .header("Host", CUSTOMER)
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", CUSTOMER)
+                .header("X-Forwarded-Port", "443")
+                .header("X-Forwarded-For", "198.51.100.42")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.headers['x-test-upstream']").isEqualTo("auth-api.customer.svc.cluster.local")
+                .jsonPath("$.headers['x-forwarded-host']").isEqualTo(CUSTOMER)
+                .jsonPath("$.headers['x-forwarded-proto']").isEqualTo("https")
+                .jsonPath("$.headers['x-forwarded-port']").isEqualTo("443");
     }
 
     @Test

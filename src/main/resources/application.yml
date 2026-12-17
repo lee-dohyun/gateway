@@ -1,5 +1,8 @@
-server:
-   forward-headers-strategy: framework
+# server.forward-headers-strategy: framework 를 켜면 ForwardedHeaderTransformer 가
+# X-Forwarded-For 를 읽어 remoteAddress 를 클라이언트 IP 로 덮어쓰고, 이어지는
+# Spring Cloud Gateway 의 XForwardedHeadersFilter 가 이를 trusted-proxies 밖의
+# 비신뢰 프록시로 판정해 X-Forwarded-* 헤더를 전부 제거해 버린다(gateway#395).
+# 전달 헤더 처리는 XForwardedHeadersFilter(trusted-proxies) 에만 맡긴다.
 management:
    # actuator 를 별도 포트로 격리한다(#236). 8080 에 두면 actuator 의 핸들러 매핑이
    # RoutePredicateHandlerMapping 보다 우선순위가 높아서, Host= 프리디케이트와 무관하게
@@ -50,6 +53,13 @@ spring:
          server:
             webflux:
                trusted-proxies: '10\.42\.\d+\.\d+'
+               # Traefik 이 TLS 를 종료해 http:8080 으로 넘기므로 proto/port 를 gateway 기준으로
+               # 다시 쓰면 https,http / 443,8080 이 된다. trusted-proxies 검증만 통과한 요청의
+               # X-Forwarded-Proto/Port 는 그대로 보존하고, X-Forwarded-Host 는 중복 append 를 끈다.
+               x-forwarded:
+                  proto-enabled: false
+                  port-enabled: false
+                  host-append: false
                routes:
                -  id: tool
                   predicates:

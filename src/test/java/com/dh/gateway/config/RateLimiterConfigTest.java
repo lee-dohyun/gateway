@@ -65,4 +65,17 @@ class RateLimiterConfigTest {
 
         assertThat(key).isEqualTo("ip_127.0.0.1");
     }
+
+    @Test
+    void ipKeyResolver는_XForwardedFor의_마지막_신뢰_홉을_클라이언트_IP로_사용한다() {
+        KeyResolver resolver = config.ipKeyResolver();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("https://customer.posselect.com/api/auth/login")
+                        .header("X-Forwarded-For", "203.0.113.9, 198.51.100.42")
+                        .remoteAddress(new InetSocketAddress("10.42.0.113", 51820)));
+
+        String key = resolver.resolve(exchange).block();
+
+        assertThat(key).isEqualTo("198.51.100.42");
+    }
 }

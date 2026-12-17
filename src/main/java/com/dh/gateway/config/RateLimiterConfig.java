@@ -3,6 +3,7 @@ package com.dh.gateway.config;
 import java.net.InetSocketAddress;
 
 import org.springframework.cloud.gateway.filter.ratelimit.KeyResolver;
+import org.springframework.cloud.gateway.support.ipresolver.XForwardedRemoteAddressResolver;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -12,12 +13,17 @@ import reactor.core.publisher.Mono;
 @Configuration
 public class RateLimiterConfig {
 
+    // 게이트웨이 앞단에 Traefik(단일 프록시 홉)만 있으므로 X-Forwarded-For 의 마지막 1홉을 신뢰한다.
+    // forward-headers-strategy 를 끈 상태에서(gateway#395) 프록시 IP 하나로 레이트리밋이 묶이지 않게 한다.
+    private static final XForwardedRemoteAddressResolver CLIENT_IP_RESOLVER =
+            XForwardedRemoteAddressResolver.maxTrustedIndex(1);
+
     /**
      * getRemoteAddress()가 non-null이어도 getAddress()(InetAddress)는 unresolved 주소일 때 null일
      * 수 있다(프록시 경유 시 발생) — 이 경우 getHostString()으로 폴백한다(gateway#260, NPE 회귀).
      */
     private static String resolveClientAddress(ServerWebExchange exchange) {
-        InetSocketAddress remoteAddress = exchange.getRequest().getRemoteAddress();
+        InetSocketAddress remoteAddress = CLIENT_IP_RESOLVER.resolve(exchange);
         if (remoteAddress == null) {
             return "unknown";
         }
