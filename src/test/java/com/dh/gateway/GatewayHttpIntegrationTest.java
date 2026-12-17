@@ -123,6 +123,12 @@ class GatewayHttpIntegrationTest {
             if (upstream == null || !"http".equals(upstream.getScheme())) {
                 return chain.filter(exchange); // no://op (리다이렉트·차단), forward:/fallback
             }
+            if ("/simulate-connect-refused".equals(exchange.getRequest().getURI().getPath())) {
+                URI closed = UriComponentsBuilder.fromUri(upstream)
+                        .host("127.0.0.1").port(1).build(true).toUri();
+                exchange.getAttributes().put(GATEWAY_REQUEST_URL_ATTR, closed);
+                return chain.filter(exchange);
+            }
             URI stub = UriComponentsBuilder.fromUri(upstream)
                     .host("localhost").port(STUB.port()).build(true).toUri();
             exchange.getAttributes().put(GATEWAY_REQUEST_URL_ATTR, stub);
@@ -139,6 +145,11 @@ class GatewayHttpIntegrationTest {
 
     private static DisposableServer startStub() {
         return HttpServer.create().port(0).handle((request, response) -> {
+            if ("/upstream-html-404".equals(request.uri())) {
+                response.status(404);
+                response.header("Content-Type", "text/html;charset=UTF-8");
+                return response.sendString(Mono.just("<!DOCTYPE html><html><body>Next.js custom not-found.tsx</body></html>"));
+            }
             response.header("Content-Type", "application/json");
             if (request.uri().endsWith("/protocol/openid-connect/certs")) {
                 return response.sendString(Mono.just(new JWKSet(SIGNING_KEY.toPublicJWK()).toString()));
@@ -625,5 +636,117 @@ class GatewayHttpIntegrationTest {
                 .jsonPath("$.path").isEqualTo("/auth/error?reason=token_exchange_failed")
                 .jsonPath("$.headers['x-test-upstream']").isEqualTo("customer-front.customer.svc.cluster.local")
                 .jsonPath("$.headers['x-user-id']").doesNotExist();
+    }
+
+    @Test
+    void 브라우저_HTML_요청의_서킷브레이커_폴백은_503_브랜드_HTML을_반환한다() {
+        client.get().uri("/fallback")
+                .header("Host", WWW)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+                .expectHeader().contentTypeCompatibleWith("text/html")
+                .expectBody(String.class)
+                .value(body -> assertThat(body)
+                        .contains("PosSelect")
+                        .contains("503")
+                        .contains("#234e95")
+                        .contains("홈으로 이동")
+                        .doesNotContain("Exception")
+                        .doesNotContain("svc.cluster.local"));
+    }
+
+    @Test
+    void JSON_또는_기본_요청의_서킷브레이커_폴백은_기존_503_JSON을_유지한다() {
+        client.get().uri("/fallback")
+                .header("Host", WWW)
+                .header("Accept", "application/json")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+                .expectHeader().contentTypeCompatibleWith("application/json")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(503)
+                .jsonPath("$.error").isEqualTo("Service Unavailable")
+                .jsonPath("$.message").isEqualTo("일시적인 장애가 발생했습니다. (Service Unavailable)");
+
+        client.get().uri("/fallback")
+                .header("Host", WWW)
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+                .expectHeader().contentTypeCompatibleWith("application/json")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(503);
+    }
+
+    @Test
+    void 매칭되지_않는_호스트는_브라우저에_404_브랜드_HTML을_API에는_정제된_JSON을_반환한다() {
+        client.get().uri("/missing-page")
+                .header("Host", "unknown.posselect.com")
+                .header("Accept", "text/html,application/xhtml+xml")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectHeader().contentTypeCompatibleWith("text/html")
+                .expectBody(String.class)
+                .value(body -> assertThat(body)
+                        .contains("PosSelect")
+                        .contains("404")
+                        .contains("페이지를 찾을 수 없습니다")
+                        .doesNotContain("NoResourceFoundException")
+                        .doesNotContain("ResponseStatusException"));
+
+        client.get().uri("/api/missing")
+                .header("Host", "unknown.posselect.com")
+                .header("Accept", "text/html,application/json")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectHeader().contentTypeCompatibleWith("application/json")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(404)
+                .jsonPath("$.error").isEqualTo("Not Found")
+                .jsonPath("$.message").isNotEmpty();
+    }
+
+    @Test
+    void 업스트림_연결_실패시_브라우저에_502_브랜드_HTML을_반환하고_내부_호스트를_노출하지_않는다() {
+        client.get().uri("/simulate-connect-refused")
+                .header("Host", WWW)
+                .header("Accept", "text/html")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.BAD_GATEWAY)
+                .expectHeader().contentTypeCompatibleWith("text/html")
+                .expectBody(String.class)
+                .value(body -> assertThat(body)
+                        .contains("PosSelect")
+                        .contains("502")
+                        .doesNotContain("127.0.0.1")
+                        .doesNotContain("ConnectException")
+                        .doesNotContain("svc.cluster.local"));
+    }
+
+    @Test
+    void 게이트웨이_쓰기_차단_403은_브라우저_HTML_요청에_브랜드_에러_페이지를_반환한다() {
+        client.post().uri("/some/page")
+                .header("Host", WWW)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectHeader().contentTypeCompatibleWith("text/html")
+                .expectBody(String.class)
+                .value(body -> assertThat(body)
+                        .contains("PosSelect")
+                        .contains("403")
+                        .contains("접근 권한이 없습니다"));
+    }
+
+    @Test
+    void 업스트림_프론트엔드의_HTML_404_응답은_덮어쓰지_않고_그대로_통과한다() {
+        client.get().uri("/upstream-html-404")
+                .header("Host", WWW)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectHeader().contentTypeCompatibleWith("text/html")
+                .expectBody(String.class)
+                .isEqualTo("<!DOCTYPE html><html><body>Next.js custom not-found.tsx</body></html>");
     }
 }
