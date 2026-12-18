@@ -149,6 +149,10 @@ class GatewayHttpIntegrationTest {
 
     private static DisposableServer startStub() {
         return HttpServer.create().port(0).handle((request, response) -> {
+            if ("/upstream-own-csp".equals(request.uri())) {
+                response.header("Content-Security-Policy", "default-src 'none'; sandbox");
+                return response.sendString(Mono.just("own"));
+            }
             if ("/upstream-html-404".equals(request.uri())) {
                 response.status(404);
                 response.header("Content-Type", "text/html;charset=UTF-8");
@@ -333,6 +337,18 @@ class GatewayHttpIntegrationTest {
                 .jsonPath("$.method").isEqualTo("POST")
                 .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
                 .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1");
+    }
+
+    @Test
+    void 백엔드가_CSP를_안_보내면_기본_CSP가_강제로_붙고_자체_CSP는_그대로_둔다() {
+        // gateway#355: Traefik 미들웨어는 같은 이름 헤더를 덮어써 imgproxy·keycloak 의 엄격한 CSP 를 지웠다.
+        client.get().uri("/").header("Host", WWW)
+                .exchange()
+                .expectHeader().valueMatches("Content-Security-Policy", "^default-src https: .*report-uri /api/csp-report$");
+
+        client.get().uri("/upstream-own-csp").header("Host", WWW)
+                .exchange()
+                .expectHeader().valueEquals("Content-Security-Policy", "default-src 'none'; sandbox");
     }
 
     @Test

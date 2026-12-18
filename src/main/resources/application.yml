@@ -42,6 +42,10 @@ gateway:
       # 공개 호스트(www/home/product)와 포트폴리오 호스트(tool/storybook/ui)는 의도적으로 제외한다.
       noindex-hosts: ${SHOP_NOINDEX_HOSTS:customer.posselect.com,partner.posselect.com,admin.posselect.com,monitoring.posselect.com,keycloak.posselect.com,minio.posselect.com,minio.leedohyun.com}
       login-url: ${SHOP_LOGIN_URL:https://customer.posselect.com/login}
+      # 백엔드가 자체 CSP 를 보내지 않는 응답에만 붙는 기본 CSP(강제, gateway#355). DefaultContentSecurityPolicyFilter.
+      # 평문 http: 리소스·<object>·base 태그 변조·외부 프레이밍만 막는다. report-uri 는 이 게이트웨이의 수집기
+      # (POST /api/csp-report → Loki CSP_VIOLATION). 긴급 해제는 SHOP_CONTENT_SECURITY_POLICY= (빈 값).
+      content-security-policy: "${SHOP_CONTENT_SECURITY_POLICY:default-src https: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; report-uri /api/csp-report}"
 spring:
    application:
       name: gateway
