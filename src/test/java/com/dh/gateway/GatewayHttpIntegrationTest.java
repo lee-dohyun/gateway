@@ -66,7 +66,11 @@ import reactor.netty.http.server.HttpServer;
                 "spring.data.redis.host=localhost",
                 "spring.data.redis.port=1",
                 // 운영 값은 Traefik 파드 대역이다. 테스트 클라이언트는 루프백에서 붙으므로 그 주소를 더한다.
-                "spring.cloud.gateway.server.webflux.trusted-proxies=127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1"
+                "spring.cloud.gateway.server.webflux.trusted-proxies=127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1",
+                // 운영은 K8s 다. Spring Boot 는 KUBERNETES_SERVICE_HOST 를 보면 클라우드 플랫폼을 kubernetes 로
+                // 판정하고, forward-headers-strategy 가 비어 있으면 NATIVE 로 켠다(gateway#355). 이 줄이 없으면
+                // 테스트만 그 경로를 피해 가서, 운영에서만 X-Forwarded-* 가 사라지는 회귀를 놓친다.
+                "spring.main.cloud-platform=kubernetes"
         })
 // Boot 4 부터 @SpringBootTest 만으로는 WebTestClient 빈이 생기지 않는다(gateway#348).
 @AutoConfigureWebTestClient

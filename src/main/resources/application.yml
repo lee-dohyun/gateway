@@ -3,6 +3,15 @@
 # Spring Cloud Gateway 의 XForwardedHeadersFilter 가 이를 trusted-proxies 밖의
 # 비신뢰 프록시로 판정해 X-Forwarded-* 헤더를 전부 제거해 버린다(gateway#395).
 # 전달 헤더 처리는 XForwardedHeadersFilter(trusted-proxies) 에만 맡긴다.
+#
+# 값을 지우는 것만으로는 부족하다 - 반드시 none 을 **명시**할 것(gateway#355). Spring Boot 는 파드 안에서
+# KUBERNETES_SERVICE_HOST 를 보고 클라우드 플랫폼을 kubernetes 로 판정하며, 이 값이 비어 있으면
+# NATIVE(Netty forwarded 처리)를 켠다. 그러면 위와 똑같이 remoteAddress 가 XFF 의 공인 IP 로 바뀌어
+# 외부 요청에서만 X-Forwarded-* 가 사라진다(#395 배포 뒤에도 WordPress 가 http:// 링크를, Keycloak 이
+# 내부 주소 token_endpoint 를 내던 원인). 서버 안 curl 은 XFF 가 10.42.0.1 이라 재현되지 않는다.
+# 레이트리밋 키는 remoteAddress 가 아니라 XForwardedRemoteAddressResolver 로 XFF 를 직접 읽는다.
+server:
+   forward-headers-strategy: none
 management:
    # actuator 를 별도 포트로 격리한다(#236). 8080 에 두면 actuator 의 핸들러 매핑이
    # RoutePredicateHandlerMapping 보다 우선순위가 높아서, Host= 프리디케이트와 무관하게
