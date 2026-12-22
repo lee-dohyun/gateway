@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.cloud.gateway.support.ServerWebExchangeUtils.GATEWAY_REQUEST_URL_ATTR;
 
 import java.net.URI;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
@@ -158,6 +159,9 @@ class GatewayHttpIntegrationTest {
                 response.header("Content-Type", "text/html;charset=UTF-8");
                 return response.sendString(Mono.just("<!DOCTYPE html><html><body>Next.js custom not-found.tsx</body></html>"));
             }
+            if (request.uri().endsWith("/slow-4s")) {
+                return response.sendString(Mono.just("late").delayElement(Duration.ofSeconds(4)));
+            }
             response.header("Content-Type", "application/json");
             if (request.uri().endsWith("/protocol/openid-connect/certs")) {
                 return response.sendString(Mono.just(new JWKSet(SIGNING_KEY.toPublicJWK()).toString()));
@@ -207,6 +211,23 @@ class GatewayHttpIntegrationTest {
                 .expectHeader().valueEquals("Location",
                         "https://customer.posselect.com/login?redirect_uri=https%3A%2F%2Fcustomer.posselect.com%2Fmypage");
         assertThat(ARRIVED).isEmpty();
+    }
+
+    /** 게이트웨이가 먼저 끊으면 고객은 실패로 보는데 order.api 는 결제를 끝낸다(gateway#410). */
+    @Test
+    void 주문_경로는_4초_걸려도_실제_응답을_돌려준다() {
+        slowClient().post().uri("/api/orders/1/slow-4s").header("Host", PRODUCT).exchange()
+                .expectStatus().isOk().expectBody(String.class).isEqualTo("late");
+    }
+
+    @Test
+    void 주문이_아닌_경로는_3초에_끊는다() {
+        slowClient().get().uri("/api/products/slow-4s").header("Host", PRODUCT).exchange()
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    private WebTestClient slowClient() {
+        return client.mutate().responseTimeout(Duration.ofSeconds(15)).build();
     }
 
     @Test
