@@ -689,6 +689,16 @@ resilience4j:
             waitDurationInOpenState: 10s
             permittedNumberOfCallsInHalfOpenState: 3
             minimumNumberOfCalls: 5
+            # 아래 벌크헤드의 거절은 백엔드 고장이 아니다. 실패로 세면 정상 백엔드의 서킷이 10초간 열린다(gateway#408).
+            ignoreExceptions:
+            -  io.github.resilience4j.bulkhead.BulkheadFullException
+   # 서킷마다 동시 호출 제한이 자동으로 붙고 기본값이 25건이라, 백엔드가 한가해도 26번째부터 503 이 났다(gateway#408).
+   # 100 = 백엔드 Tomcat 스레드 200(기본값) / 게이트웨이 파드 2개. 둘 중 하나를 바꾸면 같이 맞춘다.
+   # maxWaitDuration 은 기본값 0 을 유지한다 - 늘리면 Netty 이벤트 루프가 멈춘다.
+   bulkhead:
+      configs:
+         default:
+            maxConcurrentCalls: 100
    timelimiter:
       configs:
          default:

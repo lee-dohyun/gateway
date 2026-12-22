@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.cloud.gateway.filter.RouteToRequestUrlFilter;
@@ -41,8 +42,13 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.netty.DisposableServer;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
 import reactor.netty.http.server.HttpServer;
 
 /**
@@ -97,6 +103,12 @@ class GatewayHttpIntegrationTest {
     @Autowired
     private WebTestClient client;
 
+    @Autowired
+    private CircuitBreakerRegistry circuitBreakers;
+
+    @LocalServerPort
+    private int port;
+
     @DynamicPropertySource
     static void pointKeycloakAtStub(DynamicPropertyRegistry registry) {
         registry.add("gateway.security.keycloak-realm-url",
@@ -111,6 +123,12 @@ class GatewayHttpIntegrationTest {
     @BeforeEach
     void forgetArrivals() {
         ARRIVED.clear();
+    }
+
+    /** 서킷은 컨텍스트가 공유한다. 앞 테스트가 만든 실패가 다음 테스트를 막지 않게 한다. */
+    @BeforeEach
+    void closeCircuits() {
+        circuitBreakers.getAllCircuitBreakers().forEach(CircuitBreaker::reset);
     }
 
     /** application.yml 이 가리키는 클러스터 주소를 스텁으로 바꾼다. 라우트 선택·필터는 운영 그대로 탄다. */
@@ -129,7 +147,7 @@ class GatewayHttpIntegrationTest {
             if (upstream == null || !"http".equals(upstream.getScheme())) {
                 return chain.filter(exchange); // no://op (리다이렉트·차단), forward:/fallback
             }
-            if ("/simulate-connect-refused".equals(exchange.getRequest().getURI().getPath())) {
+            if (exchange.getRequest().getURI().getPath().endsWith("/simulate-connect-refused")) {
                 URI closed = UriComponentsBuilder.fromUri(upstream)
                         .host("127.0.0.1").port(1).build(true).toUri();
                 exchange.getAttributes().put(GATEWAY_REQUEST_URL_ATTR, closed);
@@ -159,6 +177,9 @@ class GatewayHttpIntegrationTest {
                 response.status(404);
                 response.header("Content-Type", "text/html;charset=UTF-8");
                 return response.sendString(Mono.just("<!DOCTYPE html><html><body>Next.js custom not-found.tsx</body></html>"));
+            }
+            if (request.uri().endsWith("/slow-1s")) {
+                return response.sendString(Mono.just("ok").delayElement(Duration.ofSeconds(1)));
             }
             if (request.uri().endsWith("/slow-4s")) {
                 return response.sendString(Mono.just("late").delayElement(Duration.ofSeconds(4)));
@@ -225,6 +246,53 @@ class GatewayHttpIntegrationTest {
     void 주문이_아닌_경로는_3초에_끊는다() {
         slowClient().get().uri("/api/products/slow-4s").header("Host", PRODUCT).exchange()
                 .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    /** 상품 경로에 GET 을 동시에 count 건 보내고 상태 코드를 모은다. */
+    private List<Integer> concurrentStatuses(int count, String path) {
+        ConnectionProvider connections = ConnectionProvider.create("burst", count);
+        try {
+            HttpClient http = HttpClient.create(connections).baseUrl("http://localhost:" + port);
+            return Flux.range(0, count)
+                    .flatMap(i -> http.headers(h -> h.set("Host", PRODUCT)).get().uri(path)
+                            .responseSingle((response, body) -> body.asString().defaultIfEmpty("")
+                                    .thenReturn(response.status().code())), count)
+                    .collectList().block(Duration.ofSeconds(20));
+        } finally {
+            connections.dispose();
+        }
+    }
+
+    /** 벌크헤드 기본값(동시 25건)이면 정상 백엔드 앞에서 26번째 요청부터 503 이 난다(gateway#408). */
+    @Test
+    void 백엔드가_정상이면_동시_60건도_막지_않는다() {
+        assertThat(concurrentStatuses(60, "/api/products/slow-1s")).hasSize(60).containsOnly(200);
+    }
+
+    /** 게이트웨이 쪽 동시 한도 초과는 백엔드 고장이 아니다. 서킷까지 열면 10초간 전부 막힌다(gateway#408). */
+    @Test
+    void 동시_한도를_넘긴_요청만_503이고_서킷은_열리지_않는다() {
+        assertThat(concurrentStatuses(160, "/api/products/slow-1s")).contains(200, 503);
+
+        assertThat(productCircuit().getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        client.get().uri("/api/products/1").header("Host", PRODUCT).exchange().expectStatus().isOk();
+    }
+
+    @Test
+    void 백엔드가_멈추면_서킷이_열려_이후_요청은_백엔드에_보내지_않는다() {
+        for (int i = 0; i < 5; i++) {
+            client.get().uri("/api/products/simulate-connect-refused").header("Host", PRODUCT).exchange()
+                    .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+
+        assertThat(productCircuit().getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        client.get().uri("/api/products/1").header("Host", PRODUCT).exchange()
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(ARRIVED).isEmpty();
+    }
+
+    private CircuitBreaker productCircuit() {
+        return circuitBreakers.circuitBreaker("productCircuitBreaker");
     }
 
     private WebTestClient slowClient() {
