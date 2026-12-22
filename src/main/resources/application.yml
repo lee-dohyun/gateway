@@ -39,7 +39,7 @@ gateway:
       keycloak-issuer: ${SHOP_KEYCLOAK_ISSUER:https://keycloak.posselect.com/realms/customer}
       keycloak-realm-url: ${SHOP_KEYCLOAK_REALM_URL:http://keycloak-service.keycloak.svc.cluster.local/realms/customer}
       protected-hosts: ${SHOP_PROTECTED_HOSTS:customer.posselect.com}
-      optional-auth-hosts: ${SHOP_OPTIONAL_AUTH_HOSTS:product.posselect.com}
+      optional-auth-hosts: ${SHOP_OPTIONAL_AUTH_HOSTS:product.posselect.com,bulk-review.posselect.com}
       home-hosts: ${SHOP_HOME_HOSTS:home.posselect.com,www.posselect.com}
       # 비공개·관리 호스트 색인 차단(gateway#370): X-Robots-Tag: noindex, nofollow + /robots.txt Disallow: /
       # 공개 호스트(www/home/product)와 포트폴리오 호스트(tool/storybook/ui)는 의도적으로 제외한다.
@@ -565,6 +565,46 @@ spring:
                   predicates:
                   - Host=partner.posselect.com
                   uri: http://partner-front.customer.svc.cluster.local:3000
+               # bulk-review.posselect.com = 창고형할인비교(lee-dohyun/bulk-review, gateway#423). 쇼핑몰과 별개인 개인 사이트다.
+               # optional-auth-hosts 에 있어 비로그인도 통과하고, 로그인했으면 검증된 X-User-Id 가 붙는다.
+               # 운영자 앱(8001)은 그 X-User-Id 를 정해 둔 목록과 비교해 스스로 막는다.
+               # 앱이 Origin 과 Host 를 비교해 다른 사이트의 요청을 막으므로 PreserveHostHeader 가 필요하다.
+               # 순서: 운영자 → 사진 올리기(한도) → 나머지 쓰기 차단 → 공개 화면. BulkReviewRouteTest 가 고정한다.
+               -  id: bulk-review-admin
+                  predicates:
+                  - Host=bulk-review.posselect.com
+                  - Path=/admin,/admin/**
+                  filters:
+                  - PreserveHostHeader
+                  uri: http://bulk-review.bulk-review.svc.cluster.local:8001
+               # 비로그인으로 사진을 받는 유일한 경로. 클라이언트 주소당 연속 5회, 이후 10초에 1회(admin-front-login 과 같은 숫자).
+               -  id: bulk-review-upload
+                  predicates:
+                  - Host=bulk-review.posselect.com
+                  - Path=/share
+                  - Method=POST
+                  filters:
+                  - PreserveHostHeader
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 1
+                       redis-rate-limiter.requestedTokens: 10
+                       redis-rate-limiter.burstCapacity: 50
+                       key-resolver: "#{@ipKeyResolver}"
+                  uri: http://bulk-review.bulk-review.svc.cluster.local:8000
+               -  id: bulk-review-block-write
+                  predicates:
+                  - Host=bulk-review.posselect.com
+                  - Method=POST,PUT,PATCH,DELETE
+                  filters:
+                  - SetStatus=403
+                  uri: no://op
+               -  id: bulk-review
+                  predicates:
+                  - Host=bulk-review.posselect.com
+                  filters:
+                  - PreserveHostHeader
+                  uri: http://bulk-review.bulk-review.svc.cluster.local:8000
                -  id: monitoring-redirect
                   predicates:
                   - Host=monitoring.leedohyun.com
