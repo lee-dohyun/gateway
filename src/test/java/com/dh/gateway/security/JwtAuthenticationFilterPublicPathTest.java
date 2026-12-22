@@ -47,6 +47,8 @@ class JwtAuthenticationFilterPublicPathTest {
             "/robots.txt",
             // 비로그인 입점·광고 문의 접수(gateway#412)
             "/api/business-inquiries",
+            "/api/notices",
+            "/api/faqs",
             // 소셜 로그인 콜백·인증 실패 에러 화면(gateway#398) — 미인증 상태로 진입해도 /login으로 302되지 않아야 한다
             "/auth/error", "/auth/error?reason=token_exchange_failed",
     })

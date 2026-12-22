@@ -413,6 +413,25 @@ spring:
                        name: authCircuitBreaker
                        fallbackUri: forward:/fallback
                   uri: http://auth-api.customer.svc.cluster.local:8080
+               # 공지사항·FAQ 공개 조회(gateway#417). 로그인 없이 읽는 GET 만 연다 — 쓰기는 아래 store-front-block-write 가,
+               # 관리 API(/api/admin/**)는 admin.front 만 부른다. store-front 화면은 이 라우트가 아니라 클러스터 안에서
+               # auth-api 를 직접 부른다. home → www 301(store-front-home-canonical)보다 앞에 있어야 한다.
+               -  id: auth-api-notices-faqs-home
+                  predicates:
+                  - Host=home.posselect.com,www.posselect.com
+                  - Path=/api/notices,/api/notices/{publicId},/api/faqs
+                  - Method=GET,HEAD
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 10
+                       redis-rate-limiter.burstCapacity: 20
+                       key-resolver: "#{@ipKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: authCircuitBreaker
+                       fallbackUri: forward:/fallback
+                  uri: http://auth-api.customer.svc.cluster.local:8080
                # home.posselect.com / www.posselect.com 쓰기 메서드 상시 차단 (심층방어).
                # 이 호스트는 정적 랜딩이라 /api/auth/** 외엔 쓰기성 요청이 정상 트래픽에 없다.
                # 2026-08-14 외부 POST / 가 컨테이너 내 셸 실행(curl)으로 이어지는 정황이 확인되어
