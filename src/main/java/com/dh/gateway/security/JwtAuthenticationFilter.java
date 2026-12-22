@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ServerWebExchange;
 
+import com.dh.gateway.filter.CorrelationIdFilter;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
@@ -107,6 +108,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange rawExchange, GatewayFilterChain chain) {
+        rawExchange.getAttributes().remove(CorrelationIdFilter.ATTR_USER_ID);
         ServerWebExchange exchange =
                 rawExchange.mutate().request(stripUserIdentityHeaders(rawExchange.getRequest())).build();
         ServerHttpRequest request = exchange.getRequest();
@@ -127,7 +129,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         }
 
         return verify(cookie.getValue())
-                .flatMap(claims -> chain.filter(exchange.mutate().request(withUserHeaders(request, claims, cookie.getValue())).build()))
+                .flatMap(claims -> chain.filter(withVerifiedUser(exchange, request, claims, cookie.getValue())))
                 .onErrorResume(e -> {
                     logger.debug("JWT 검증 실패: {}", e.getMessage());
                     return redirectToLogin(exchange);
@@ -170,7 +172,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
         return verify(cookie.getValue())
-                .flatMap(claims -> chain.filter(exchange.mutate().request(withUserHeaders(request, claims, cookie.getValue())).build()))
+                .flatMap(claims -> chain.filter(withVerifiedUser(exchange, request, claims, cookie.getValue())))
                 .onErrorResume(e -> chain.filter(exchange));
     }
 
@@ -185,6 +187,15 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
      * PUT /api/auth/me) 하위 서비스가 이메일을 소유자 키로 저장하면 변경 시점에 데이터가 주인을
      * 잃는다 — 소유자 저장/조회는 X-User-Id를, 표시나 통지는 X-User-Email을 쓸 것.
      */
+    private ServerWebExchange withVerifiedUser(
+            ServerWebExchange exchange, ServerHttpRequest request, JWTClaimsSet claims, String token) {
+        String sub = safeString(claims.getSubject());
+        if (!sub.isBlank()) {
+            exchange.getAttributes().put(CorrelationIdFilter.ATTR_USER_ID, sub);
+        }
+        return exchange.mutate().request(withUserHeaders(request, claims, token)).build();
+    }
+
     private ServerHttpRequest withUserHeaders(ServerHttpRequest request, JWTClaimsSet claims, String token) {
         return request.mutate()
                 .header("X-User-Id", safeString(claims.getSubject()))
