@@ -31,6 +31,9 @@ management:
    metrics:
       tags:
          application: ${spring.application.name}
+      distribution:
+         slo:
+            http.server.requests: 50ms,100ms,250ms,500ms,1s,2s,5s
 gateway:
    security:
       keycloak-issuer: ${SHOP_KEYCLOAK_ISSUER:https://keycloak.posselect.com/realms/customer}
@@ -626,10 +629,20 @@ resilience4j:
          default:
             timeoutDuration: 3s
 logging:
+   # Spring Boot 4 내장 Logstash 구조화 JSON 로깅(posselect-shell#20, 추가 의존성 0).
+   # 필수 필드: timestamp / level / service / traceId(또는 OTel MDC trace_id) / requestId / userId.
+   structured:
+      format:
+         console: logstash
+      json:
+         add:
+            service: ${spring.application.name}
+         rename:
+            '[@timestamp]': timestamp
+            trace_id: traceId
+            span_id: spanId
    level:
       root: INFO
       '[com.dh.gateway]': DEBUG
-   pattern:
-      console: '%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n'
    charset:
       console: UTF-8
