@@ -12,6 +12,9 @@
 # 레이트리밋 키는 remoteAddress 가 아니라 XForwardedRemoteAddressResolver 로 XFF 를 직접 읽는다.
 server:
    forward-headers-strategy: none
+   # 배포·재시작 때 처리 중인 요청을 마치고 내려간다(gateway#418). Boot 3.4+ 의 기본값이지만 명시한다.
+   # 파드 종료 예산: preStop 5초 + 아래 20초 < terminationGracePeriodSeconds 45초 (~/msa 매니페스트).
+   shutdown: graceful
 management:
    # actuator 를 별도 포트로 격리한다(#236). 8080 에 두면 actuator 의 핸들러 매핑이
    # RoutePredicateHandlerMapping 보다 우선순위가 높아서, Host= 프리디케이트와 무관하게
@@ -52,6 +55,8 @@ gateway:
 spring:
    application:
       name: gateway
+   lifecycle:
+      timeout-per-shutdown-phase: 20s
    data:
       redis:
          host: redis-service.customer.svc.cluster.local
