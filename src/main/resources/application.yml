@@ -628,6 +628,11 @@ resilience4j:
       configs:
          default:
             timeoutDuration: 3s
+      instances:
+         # 주문·결제는 여기서 먼저 끊어도 order.api 가 처리를 끝낸다 - 고객은 실패로 보는데 결제는 된다(gateway#410).
+         # order.api 는 요청 하나에서 원격 호출(각 2초 제한)을 여러 번 하므로 그 합보다 길게 기다린다.
+         orderCircuitBreaker:
+            timeoutDuration: 10s
 logging:
    # Spring Boot 4 내장 Logstash 구조화 JSON 로깅(posselect-shell#20, 추가 의존성 0).
    # 필수 필드: timestamp / level / service / traceId(또는 OTel MDC trace_id) / requestId / userId.
