@@ -84,6 +84,7 @@ class GatewayHttpIntegrationTest {
     private static final String WWW = "www.posselect.com";
     private static final String ADMIN = "admin.posselect.com";
     private static final String PARTNER = "partner.posselect.com";
+    private static final String BULK_REVIEW = "bulk-review.posselect.com";
     private static final String UPSTREAM_HEADER = "X-Test-Upstream";
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -295,6 +296,28 @@ class GatewayHttpIntegrationTest {
     @Test
     void 선택_인증_호스트는_유효한_토큰이_있으면_신원_헤더를_채운다() {
         client.get().uri("/api/orders/1").header("Host", PRODUCT)
+                .header("Cookie", "ACCESS_TOKEN=" + validToken())
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1");
+    }
+
+    /** 이 백엔드의 운영자 화면은 X-User-Id 와 Host 만 보고 판단한다(gateway#423) — 둘 다 운영 그대로 도착해야 한다. */
+    @Test
+    void bulk_review_운영자_화면에는_검증된_신원과_원래_Host_만_도착한다() {
+        client.post().uri("/admin/upload").header("Host", BULK_REVIEW)
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.headers['x-test-upstream']").isEqualTo("bulk-review.bulk-review.svc.cluster.local")
+                .jsonPath("$.path").isEqualTo("/admin/upload")
+                .jsonPath("$.headers['host']").isEqualTo(BULK_REVIEW)
+                .jsonPath("$.headers['x-user-id']").doesNotExist();
+
+        client.get().uri("/admin/").header("Host", BULK_REVIEW)
                 .header("Cookie", "ACCESS_TOKEN=" + validToken())
                 .header("X-User-Id", "attacker")
                 .exchange()
