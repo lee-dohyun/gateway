@@ -388,6 +388,26 @@ spring:
                        name: productCircuitBreaker
                        fallbackUri: forward:/fallback
                   uri: http://product-api.customer.svc.cluster.local:8080
+               # /partners(입점 문의)·/ads(광고 문의) 폼 접수(gateway#412). 로그인 없이 누구나 부르는 쓰기라 IP 한도를 좁게 둔다:
+               # 연속 5회(300/60), 이후 60초에 1회(1/60). 조회는 관리 API 에만 있으므로 POST 이 경로 하나만 연다.
+               # 반드시 아래 store-front-block-write 보다 앞에 있어야 한다(BusinessInquiryRouteTest 고정).
+               -  id: auth-api-business-inquiries-home
+                  predicates:
+                  - Host=home.posselect.com,www.posselect.com
+                  - Path=/api/business-inquiries
+                  - Method=POST
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 1
+                       redis-rate-limiter.requestedTokens: 60
+                       redis-rate-limiter.burstCapacity: 300
+                       key-resolver: "#{@ipKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: authCircuitBreaker
+                       fallbackUri: forward:/fallback
+                  uri: http://auth-api.customer.svc.cluster.local:8080
                # home.posselect.com / www.posselect.com 쓰기 메서드 상시 차단 (심층방어).
                # 이 호스트는 정적 랜딩이라 /api/auth/** 외엔 쓰기성 요청이 정상 트래픽에 없다.
                # 2026-08-14 외부 POST / 가 컨테이너 내 셸 실행(curl)으로 이어지는 정황이 확인되어

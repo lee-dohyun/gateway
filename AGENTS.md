@@ -64,6 +64,8 @@ gone and must not be reintroduced.
      carve-out before its block-write route. `home.posselect.com` has one more carve-out above its
      block-write route: `product-api-wishlist-home` (`/api/wishlists/**` → product-api, gateway#304) —
      if it slips below, GET still works and only POST/DELETE 403, which `HomeWishlistRouteTest` pins.
+     `auth-api-business-inquiries-home` (`POST /api/business-inquiries` → auth-api, gateway#412) is the other:
+     an anonymous write, so it opens only that method+path with a tight per-IP limit (`BusinessInquiryRouteTest`).
      Moving any of these breaks either security or the app.
   3. `cdn-alias` (`image.posselect.com` + `Path=/cdn/**`) must precede the imgproxy catch-all for the same
      host.
