@@ -81,6 +81,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     // /api/business-inquiries: 비로그인 입점·광고 문의 접수(gateway#412). 폼은 www 에 있지만
                     // 이 호스트가 protected-hosts 에 들어가더라도 접수가 302 로 유실되지 않게 고정한다.
                     "/api/business-inquiries",
+                    // /api/notices, /api/faqs: 로그인 전 공지사항·FAQ 공개 조회(gateway#417). 개인정보가 없다.
+                    "/api/notices", "/api/faqs",
                     // /auth/error: 소셜 로그인 콜백·인증 실패 시 customer.front가 렌더링하는 사용자용 에러 화면(gateway#398).
                     // 미인증 상태로 리다이렉트되므로 /login으로 302 루프에 빠지지 않도록 공개 경로로 고정한다.
                     "/auth/error");
