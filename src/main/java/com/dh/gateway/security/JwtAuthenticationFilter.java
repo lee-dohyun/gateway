@@ -66,6 +66,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     "/api/auth/refresh", "/api/auth/find-id", "/api/auth/callback",
                     "/api/auth/forgot-password", "/api/auth/reset-password",
                     "/api/auth/phone/send-otp", "/api/auth/phone/verify-otp",
+                    // 회원가입 이메일 인증번호 발송·확인(gateway#437) — 가입 전이라 로그인 상태가 있을 수 없다.
+                    "/api/auth/email/send-otp", "/api/auth/email/verify-otp",
                     "/verify",
                     // /api/agreements: customer.front의 Next.js route handler(app/api/agreements/route.ts)로,
                     // 클러스터 내부 auth-api의 GET /api/auth/agreements를 프록시해 이용약관/개인정보처리방침
