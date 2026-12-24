@@ -242,6 +242,25 @@ spring:
                   predicates:
                   - Host=architecture.leedohyun.com,architecture.posselect.com
                   uri: http://architecture-web-service.default.svc.cluster.local:80
+               # 이메일 인증번호 발송(gateway#437). 로그인 전에 아무 주소로나 메일을 보내게 할 수 있는 경로라 IP 한도를 좁게 둔다:
+               # 연속 5회(100/20), 이후 20초에 1회(1/20). 주소당 한도(60초 간격, 하루 10회)는 auth.api 가 따로 건다.
+               # 아래 auth-api·auth-api-home 의 /api/auth/** 보다 앞에 있어야 이 한도가 걸린다(EmailOtpRouteTest 고정).
+               -  id: auth-api-email-otp
+                  predicates:
+                  - Host=customer.posselect.com,home.posselect.com,www.posselect.com
+                  - Path=/api/auth/email/send-otp
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 1
+                       redis-rate-limiter.requestedTokens: 20
+                       redis-rate-limiter.burstCapacity: 100
+                       key-resolver: "#{@ipKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: authCircuitBreaker
+                       fallbackUri: forward:/fallback
+                  uri: http://auth-api.customer.svc.cluster.local:8080
                -  id: auth-api
                   predicates:
                   - Host=customer.posselect.com
