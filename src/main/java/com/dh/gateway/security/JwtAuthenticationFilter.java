@@ -4,12 +4,15 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -22,6 +25,7 @@ import org.springframework.web.server.ServerWebExchange;
 
 import com.dh.gateway.filter.CorrelationIdFilter;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jwt.JWTClaimsSet;
@@ -102,12 +106,31 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     "/terms", "/privacy",
                     "/_next/", "/favicon.ico", "/icon.svg");
 
+    static final Duration DEFAULT_MIN_REFETCH_INTERVAL = Duration.ofSeconds(30);
+
     private final GatewaySecurityProperties properties;
     private final WebClient keycloakClient;
+    private final Duration minRefetchInterval;
+    private final Supplier<Instant> clock;
     private final Map<String, RSAKey> keyCache = new ConcurrentHashMap<>();
+    private final Object jwksLock = new Object();
+    private volatile Instant lastFetch = Instant.MIN;
+    private Mono<Map<String, RSAKey>> inFlightFetch;
 
+    @Autowired
     public JwtAuthenticationFilter(WebClient.Builder builder, GatewaySecurityProperties properties) {
+        this(builder, properties, DEFAULT_MIN_REFETCH_INTERVAL, Instant::now);
+    }
+
+    /** 테스트용 생성자: 재조회 최소 간격과 시계를 주입해 쿨다운·키 회전 동작을 검증한다(gateway#443). */
+    JwtAuthenticationFilter(
+            WebClient.Builder builder,
+            GatewaySecurityProperties properties,
+            Duration minRefetchInterval,
+            Supplier<Instant> clock) {
         this.properties = properties;
+        this.minRefetchInterval = minRefetchInterval;
+        this.clock = clock;
         this.keycloakClient = builder
                 .baseUrl(properties.getKeycloakRealmUrl())
                 .build();
@@ -242,25 +265,67 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                         })));
     }
 
+    /**
+     * Keycloak JWKS 공개키를 논블로킹으로 조회·캐시한다(gateway#443, product.api#78 패턴 전파).
+     * 미등록 kid 가 올 때마다 HTTP 호출이 나가지 않도록 {@code minRefetchInterval}(기본 30초) 동안
+     * 재조회를 제한하고, 동시 요청은 하나의 {@code inFlightFetch} 로 합친다.
+     */
     private Mono<RSAKey> resolveKey(String kid) {
+        if (kid == null || kid.isBlank()) {
+            return Mono.error(new IllegalStateException("kid 누락"));
+        }
         RSAKey cached = keyCache.get(kid);
         if (cached != null) {
             return Mono.just(cached);
         }
-        return keycloakClient.get()
-                .uri("/protocol/openid-connect/certs")
-                .retrieve()
-                .bodyToMono(String.class)
-                .timeout(Duration.ofSeconds(3))
-                .flatMap(body -> Mono.fromCallable(() -> {
-                    JWKSet jwkSet = JWKSet.parse(body);
-                    RSAKey key = (RSAKey) jwkSet.getKeyByKeyId(kid);
-                    if (key == null) {
-                        throw new IllegalStateException("일치하는 kid를 JWKS에서 찾을 수 없음: " + kid);
-                    }
-                    keyCache.put(kid, key);
-                    return key;
-                }));
+        Mono<Map<String, RSAKey>> fetchMono;
+        synchronized (jwksLock) {
+            cached = keyCache.get(kid);
+            if (cached != null) {
+                return Mono.just(cached);
+            }
+            if (inFlightFetch != null) {
+                fetchMono = inFlightFetch;
+            } else {
+                Instant now = clock.get();
+                if (!lastFetch.equals(Instant.MIN) && now.isBefore(lastFetch.plus(minRefetchInterval))) {
+                    return Mono.error(new IllegalStateException("JWKS 재조회 제한 중: " + kid));
+                }
+                lastFetch = now;
+                fetchMono = keycloakClient.get()
+                        .uri("/protocol/openid-connect/certs")
+                        .retrieve()
+                        .bodyToMono(String.class)
+                        .timeout(Duration.ofSeconds(3))
+                        .flatMap(body -> Mono.fromCallable(() -> parseAndCacheJwkSet(body)))
+                        .doFinally(sig -> {
+                            synchronized (jwksLock) {
+                                inFlightFetch = null;
+                            }
+                        })
+                        .cache();
+                inFlightFetch = fetchMono;
+            }
+        }
+        return fetchMono.flatMap(keys -> {
+            RSAKey key = keys.getOrDefault(kid, keyCache.get(kid));
+            if (key == null) {
+                return Mono.error(new IllegalStateException("일치하는 kid를 JWKS에서 찾을 수 없음: " + kid));
+            }
+            return Mono.just(key);
+        });
+    }
+
+    private Map<String, RSAKey> parseAndCacheJwkSet(String body) throws Exception {
+        JWKSet jwkSet = JWKSet.parse(body);
+        Map<String, RSAKey> parsed = new ConcurrentHashMap<>();
+        for (JWK jwk : jwkSet.getKeys()) {
+            if (jwk instanceof RSAKey rsa && rsa.getKeyID() != null) {
+                parsed.put(rsa.getKeyID(), rsa);
+                keyCache.put(rsa.getKeyID(), rsa);
+            }
+        }
+        return parsed;
     }
 
     private Mono<Void> redirectToLogin(ServerWebExchange exchange) {
