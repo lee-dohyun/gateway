@@ -19,16 +19,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # AGENTS.md 캐논 블록 손편집 탐지 + 정본 대비 낡음 경고 (gateway#215)
-      - name: Canon block integrity
-        run: CANON_CHECK_REMOTE=1 bash scripts/verify.d/check-canon-block.sh
       - uses: actions/setup-java@v5
         with:
           java-version: '21'
           distribution: temurin
           cache: gradle
-      - name: Run tests
-        run: ./gradlew test --console=plain
+      # 로컬 훅(.githooks/pre-push)과 동일한 단일 검증 진입점 실행 (gateway#419)
+      # ./gradlew test 와 scripts/verify.d/*.sh (check-canon-block, check-flyway-version 등)를 함께 돌린다.
+      - name: Run verify.sh
+        env:
+          CANON_CHECK_REMOTE: '1'
+        run: bash scripts/verify.sh
       - name: Upload test report on failure
         if: failure()
         uses: actions/upload-artifact@v7
