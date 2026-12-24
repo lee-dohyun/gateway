@@ -26,7 +26,7 @@ leedohyun.com / posselect.com 클러스터의 **단일 진입점**. Spring Cloud
 
 ## 기술
 
-Java 21(Gradle toolchain) / Spring Boot 3.4.7 / Spring Cloud 2024.0.1 / Spring Cloud Gateway + WebFlux /
+Java 21(Gradle toolchain) / Spring Boot 4.0.8 / Spring Cloud 2025.1.3 / Spring Cloud Gateway + WebFlux /
 Nimbus JOSE+JWT. Actuator `health`·`prometheus` 노출.
 
 ## 빌드·실행
@@ -41,12 +41,14 @@ docker build -t gateway . && docker run -p 8080:8080 gateway
 ## 배포
 
 `.github/workflows/docker-image.yml` — `main` push 시 `./gradlew build` → Docker Hub 푸시 →
-self-hosted runner가 K3s 이미지 교체까지 수행한다. **즉 main에 push하면 그대로 프로덕션에 나간다.**
-`./gradlew build`(test 포함)가 유일한 게이트이므로 push 전에 반드시 로컬에서 테스트를 통과시킬 것
-(`.claude/hooks/pre-push-verify.sh`가 이를 강제한다).
+Trivy CRITICAL 게이트 → self-hosted runner가 K3s 이미지 교체까지 수행한다. **즉 main에 push하면 그대로 프로덕션에 나간다.**
+`./gradlew test` 가 게이트이므로 push 전에 반드시 로컬에서 `scripts/verify.sh` 를 통과시킬 것
+(`.githooks/pre-push` 및 `.claude/hooks/pre-push-verify.sh` 가 이를 강제한다).
 
 ## 더 읽을 것
 
-- AI 에이전트/기여자용 상세 지침과 함정 목록: [`CLAUDE.md`](CLAUDE.md) (= `AGENTS.md`)
+- 공개 문서 허브 (전 저장소·위키·표준 인덱스): [`architecture/docs/README.md`](https://github.com/lee-dohyun/architecture/blob/main/docs/README.md)
+- AI 에이전트/기여자용 상세 지침과 함정 목록: [`AGENTS.md`](AGENTS.md) (`CLAUDE.md`/`GEMINI.md` 심링크)
 - 세부 작업/설계 문서: [`docs/`](docs/)
+- 위키 (라우팅/인증, ADR, 인시던트, Glossary, 런북): [`gateway` Wiki](https://github.com/lee-dohyun/gateway/wiki)
 - 라이선스: [`LICENSE`](LICENSE)
