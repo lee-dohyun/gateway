@@ -98,6 +98,22 @@ class SecurityRouteHardeningTest {
         assertThat(ids.indexOf("auth-api-home")).isLessThan(ids.indexOf("store-front-block-write"));
     }
 
+    @Test
+    void product_호스트의_auth_refresh_와_me_는_차단_라우트보다_앞에서_auth_api_로_라우팅된다() {
+        List<String> ids = routeLocator.getRoutes().map(Route::getId).collectList().block();
+        assertThat(ids).contains("auth-api-addresses-product", "product-front-block-write", "product-front");
+        assertThat(ids.indexOf("auth-api-addresses-product")).isLessThan(ids.indexOf("product-front-block-write"));
+
+        assertThat(firstMatchingRouteId(HttpMethod.POST, "product.posselect.com", "/api/auth/refresh"))
+                .isEqualTo("auth-api-addresses-product");
+        assertThat(firstMatchingRouteId(HttpMethod.GET, "product.posselect.com", "/api/auth/me"))
+                .isEqualTo("auth-api-addresses-product");
+        assertThat(firstMatchingRouteId(HttpMethod.GET, "product.posselect.com", "/api/auth/me/grade"))
+                .isEqualTo("auth-api-addresses-product");
+        assertThat(firstMatchingRouteId(HttpMethod.GET, "product.posselect.com", "/api/auth/addresses"))
+                .isEqualTo("auth-api-addresses-product");
+    }
+
     static Stream<Arguments> staticReadRequests() {
         return Stream.of(
                 Arguments.of(HttpMethod.GET, "static.leedohyun.com", "/image/sample.png", "minio-api"),

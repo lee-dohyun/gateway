@@ -516,12 +516,13 @@ spring:
                        fallbackUri: forward:/fallback
                   uri: http://order-api.customer.svc.cluster.local:8080
                # /api/auth/me/grade: 장바구니가 결제 전에 회원 등급 할인을 안내한다(gateway#81).
+               # /api/auth/me, /api/auth/refresh: 상품 화면에서 same-origin 으로 로그인 상태 확인·세션 갱신을 수행한다(gateway#445).
                # 이 호스트는 optional-auth 라 비로그인 요청에는 X-User-Id 가 붙지 않고 auth.api 가 401 을 준다.
                # 다른 auth-api 라우트와 동일한 IP 레이트리밋·서킷브레이커를 적용한다(gateway#382).
                -  id: auth-api-addresses-product
                   predicates:
                   - Host=product.posselect.com
-                  - Path=/api/auth/addresses/**,/api/auth/me/grade
+                  - Path=/api/auth/addresses/**,/api/auth/me/grade,/api/auth/me,/api/auth/refresh
                   filters:
                   - name: RequestRateLimiter
                     args:
