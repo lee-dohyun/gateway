@@ -448,10 +448,64 @@ spring:
                        name: authCircuitBreaker
                        fallbackUri: forward:/fallback
                   uri: http://auth-api.customer.svc.cluster.local:8080
+               # 마이페이지의 장바구니(재주문 다시 담기)·상품 Q&A·재입고 알림 조회/변경이 이 호스트에서
+               # /api/cart/**, /api/questions/**, /api/restock-alerts/** 를 호출한다(gateway#461, #462, #463).
+               # customer.posselect.com 은 protected host 라 로그인이 강제되고, 게이트웨이가
+               # 검증 후 X-User-Id 를 주입한다 — product.api 가 이 헤더로 소유자를 확인한다.
+               # 반드시 아래 customer-front-block-write 보다 앞에 있어야 POST/PUT/DELETE 가 403 으로 막히지 않는다.
+               -  id: product-api-cart-customer
+                  predicates:
+                  - Host=customer.posselect.com
+                  - Path=/api/cart/**
+                  filters:
+                  - AddRequestHeader=X-Channel, 1
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 20
+                       redis-rate-limiter.burstCapacity: 50
+                       key-resolver: "#{@userKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: productCircuitBreaker
+                       fallbackUri: forward:/fallback
+                  uri: http://product-api.customer.svc.cluster.local:8080
+               -  id: product-api-questions-customer
+                  predicates:
+                  - Host=customer.posselect.com
+                  - Path=/api/questions/**
+                  filters:
+                  - AddRequestHeader=X-Channel, 1
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 20
+                       redis-rate-limiter.burstCapacity: 50
+                       key-resolver: "#{@userKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: productCircuitBreaker
+                       fallbackUri: forward:/fallback
+                  uri: http://product-api.customer.svc.cluster.local:8080
+               -  id: product-api-restock-alerts-customer
+                  predicates:
+                  - Host=customer.posselect.com
+                  - Path=/api/restock-alerts/**
+                  filters:
+                  - AddRequestHeader=X-Channel, 1
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 20
+                       redis-rate-limiter.burstCapacity: 50
+                       key-resolver: "#{@userKeyResolver}"
+                  - name: CircuitBreaker
+                    args:
+                       name: productCircuitBreaker
+                       fallbackUri: forward:/fallback
+                  uri: http://product-api.customer.svc.cluster.local:8080
                # 2026-08-14 보안 사고 대응(Redmine msa #155): customer-front도 store-front와
                # 마찬가지로 자체 POST 라우트 핸들러/Server Action이 전혀 없어(전부 auth-api/
                # order-api-customer가 처리) 같은 완화책 적용. /api/auth/**, /api/orders/**,
-               # /api/wishlists/**, /api/reviews/**, /api/inquiries/** 는 위 라우트들이 먼저 채가므로 영향 없음.
+               # /api/wishlists/**, /api/reviews/**, /api/inquiries/**, /api/cart/**,
+               # /api/questions/**, /api/restock-alerts/** 는 위 라우트들이 먼저 채가므로 영향 없음.
                -  id: customer-front-block-write
                   predicates:
                   - Host=customer.posselect.com
@@ -583,7 +637,7 @@ spring:
                -  id: product-api
                   predicates:
                   - Host=product.posselect.com
-                  - Path=/api/products/**,/api/categories/**,/api/cart/**,/api/wishlists/**,/api/reviews/**
+                  - Path=/api/products/**,/api/categories/**,/api/cart/**,/api/wishlists/**,/api/reviews/**,/api/questions/**,/api/restock-alerts/**
                   filters:
                   - AddRequestHeader=X-Channel, 1
                   - name: RequestRateLimiter

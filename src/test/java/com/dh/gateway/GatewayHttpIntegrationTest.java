@@ -945,4 +945,63 @@ class GatewayHttpIntegrationTest {
             connections.dispose();
         }
     }
+
+    @Test
+    void 인증된_장바구니_담기는_customer_호스트에서_차단되지_않고_X_User_Id와_함께_product_api로_전달된다() {
+        client.post().uri("/api/cart/items").header("Host", CUSTOMER)
+                .header("Cookie", "ACCESS_TOKEN=" + validToken())
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.method").isEqualTo("POST")
+                .jsonPath("$.path").isEqualTo("/api/cart/items")
+                .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
+                .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1")
+                .jsonPath("$.headers['x-channel']").isEqualTo("1");
+    }
+
+    @Test
+    void 비인증_장바구니_담기는_customer_호스트에서_리다이렉트_없이_401_JSON을_반환한다() {
+        client.post().uri("/api/cart/items").header("Host", CUSTOMER)
+                .header("Accept", "text/html")
+                .header("X-User-Id", "attacker")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.UNAUTHORIZED)
+                .expectHeader().contentTypeCompatibleWith("application/json")
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectHeader().doesNotExist("Location")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401)
+                .jsonPath("$.error").isEqualTo("Unauthorized");
+
+        assertThat(ARRIVED).isEmpty();
+    }
+
+    @Test
+    void product_호스트의_상품_QNA와_재입고_알림_조회는_인증_여부와_관계없이_product_api로_라우팅된다() {
+        String token = validToken();
+        for (String path : List.of("/api/products/1/questions", "/api/questions/me", "/api/restock-alerts/products/1")) {
+            client.get().uri(path).header("Host", PRODUCT)
+                    .header("Cookie", "ACCESS_TOKEN=" + token)
+                    .header("X-User-Id", "attacker")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.method").isEqualTo("GET")
+                    .jsonPath("$.path").isEqualTo(path)
+                    .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
+                    .jsonPath("$.headers['x-user-id']").isEqualTo("user-sub-1");
+
+            client.get().uri(path).header("Host", PRODUCT)
+                    .header("X-User-Id", "attacker")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.method").isEqualTo("GET")
+                    .jsonPath("$.path").isEqualTo(path)
+                    .jsonPath("$.headers['x-test-upstream']").isEqualTo("product-api.customer.svc.cluster.local")
+                    .jsonPath("$.headers['x-user-id']").doesNotExist();
+        }
+    }
 }

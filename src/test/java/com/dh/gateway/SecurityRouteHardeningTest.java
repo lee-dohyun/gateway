@@ -154,4 +154,71 @@ class SecurityRouteHardeningTest {
                 .orElseThrow(() -> new AssertionError(expectedRoute + " 에 SetStatus 필터가 없다"));
         assertThat(statusFilter.getArgs().values()).contains("405");
     }
+
+    static Stream<Arguments> customerProductApiRoutes() {
+        return Stream.of(
+                Arguments.of("product-api-cart-customer", "/api/cart/items"),
+                Arguments.of("product-api-questions-customer", "/api/questions/me"),
+                Arguments.of("product-api-restock-alerts-customer", "/api/restock-alerts/products/1"));
+    }
+
+    @ParameterizedTest(name = "{0} ({1}) before customer-front-block-write")
+    @MethodSource("customerProductApiRoutes")
+    void customer_호스트의_장바구니_QNA_재입고알림_라우트는_차단_라우트보다_앞에_있고_RL_CB가_적용되어_있다(
+            String routeId, String samplePath) {
+        List<String> ids = routeLocator.getRoutes().map(Route::getId).collectList().block();
+        assertThat(ids).contains(routeId, "customer-front-block-write", "customer-front");
+        assertThat(ids.indexOf(routeId)).isLessThan(ids.indexOf("customer-front-block-write"));
+
+        assertThat(firstMatchingRouteId(HttpMethod.GET, "customer.posselect.com", samplePath)).isEqualTo(routeId);
+        assertThat(firstMatchingRouteId(HttpMethod.POST, "customer.posselect.com", samplePath)).isEqualTo(routeId);
+        assertThat(firstMatchingRouteId(HttpMethod.DELETE, "customer.posselect.com", samplePath)).isEqualTo(routeId);
+
+        RouteDefinition def = definition(routeId);
+        assertThat(def).as("route %s must exist", routeId).isNotNull();
+        assertThat(def.getUri()).hasToString("http://product-api.customer.svc.cluster.local:8080");
+
+        Map<String, String> rlArgs = def.getFilters().stream()
+                .filter(f -> "RequestRateLimiter".equals(f.getName()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(routeId + " 에 RequestRateLimiter 필터가 없다"))
+                .getArgs();
+
+        assertThat(rlArgs).containsEntry("redis-rate-limiter.replenishRate", "20");
+        assertThat(rlArgs).containsEntry("redis-rate-limiter.burstCapacity", "50");
+        assertThat(rlArgs).containsEntry("key-resolver", "#{@userKeyResolver}");
+
+        Map<String, String> cbArgs = def.getFilters().stream()
+                .filter(f -> "CircuitBreaker".equals(f.getName()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(routeId + " 에 CircuitBreaker 필터가 없다"))
+                .getArgs();
+
+        assertThat(cbArgs).containsEntry("name", "productCircuitBreaker");
+        assertThat(cbArgs).containsEntry("fallbackUri", "forward:/fallback");
+    }
+
+    @Test
+    void product_호스트의_product_api_라우트는_questions와_restock_alerts를_포함한다() {
+        List<String> ids = routeLocator.getRoutes().map(Route::getId).collectList().block();
+        assertThat(ids).contains("product-api", "product-front-block-write");
+        assertThat(ids.indexOf("product-api")).isLessThan(ids.indexOf("product-front-block-write"));
+
+        RouteDefinition def = definition("product-api");
+        assertThat(def).isNotNull();
+        assertThat(def.getPredicates().stream()
+                .filter(p -> "Path".equals(p.getName()))
+                .flatMap(p -> p.getArgs().values().stream())
+                .toList())
+                .contains("/api/questions/**", "/api/restock-alerts/**");
+
+        assertThat(firstMatchingRouteId(HttpMethod.GET, "product.posselect.com", "/api/questions/me"))
+                .isEqualTo("product-api");
+        assertThat(firstMatchingRouteId(HttpMethod.POST, "product.posselect.com", "/api/questions/1/answers"))
+                .isEqualTo("product-api");
+        assertThat(firstMatchingRouteId(HttpMethod.GET, "product.posselect.com", "/api/restock-alerts/products/1"))
+                .isEqualTo("product-api");
+        assertThat(firstMatchingRouteId(HttpMethod.POST, "product.posselect.com", "/api/restock-alerts/products/1"))
+                .isEqualTo("product-api");
+    }
 }
