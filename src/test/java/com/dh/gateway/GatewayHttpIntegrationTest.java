@@ -178,6 +178,11 @@ class GatewayHttpIntegrationTest {
                 response.header("Content-Type", "text/html;charset=UTF-8");
                 return response.sendString(Mono.just("<!DOCTYPE html><html><body>Next.js custom not-found.tsx</body></html>"));
             }
+            if (request.uri().endsWith("/large-json")) {
+                response.header("Content-Type", "application/json");
+                String payload = "{\"data\":\"" + "a".repeat(2048) + "\"}";
+                return response.sendString(Mono.just(payload));
+            }
             if (request.uri().endsWith("/slow-1s")) {
                 return response.sendString(Mono.just("ok").delayElement(Duration.ofSeconds(1)));
             }
@@ -227,7 +232,9 @@ class GatewayHttpIntegrationTest {
     }
 
     private void assertRedirectedToLogin(String cookie) {
-        client.get().uri("/mypage").header("Host", CUSTOMER).header("Cookie", "ACCESS_TOKEN=" + cookie)
+        client.get().uri("/mypage").header("Host", CUSTOMER)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .header("Cookie", "ACCESS_TOKEN=" + cookie)
                 .exchange()
                 .expectStatus().isEqualTo(HttpStatus.FOUND)
                 .expectHeader().valueEquals("Location",
@@ -302,6 +309,7 @@ class GatewayHttpIntegrationTest {
     @Test
     void 보호_호스트는_쿠키가_없으면_백엔드에_닿지_않고_로그인으로_302된다() {
         client.get().uri("/mypage?tab=orders").header("Host", CUSTOMER)
+                .header("Accept", "text/html,application/xhtml+xml")
                 .exchange()
                 .expectStatus().isEqualTo(HttpStatus.FOUND)
                 .expectHeader().valueEquals("Location", "https://customer.posselect.com/login?redirect_uri="
@@ -559,6 +567,7 @@ class GatewayHttpIntegrationTest {
     @Test
     void 비공개_호스트의_일반_응답과_리다이렉트_모두_X_Robots_Tag가_붙는다() {
         client.get().uri("/").header("Host", CUSTOMER)
+                .header("Accept", "text/html,application/xhtml+xml")
                 .exchange()
                 .expectStatus().isEqualTo(HttpStatus.FOUND)
                 .expectHeader().valueEquals("X-Robots-Tag", "noindex, nofollow");
@@ -679,18 +688,26 @@ class GatewayHttpIntegrationTest {
     }
 
     @Test
-    void 비인증_리뷰_API는_customer에서는_로그인_302로_차단되고_product에서는_신원헤더_없이_product_api로_전달된다() {
+    void 비인증_리뷰_API는_customer에서는_401_JSON으로_차단되고_product에서는_신원헤더_없이_product_api로_전달된다() {
         client.get().uri("/api/reviews/me").header("Host", CUSTOMER)
                 .header("X-User-Id", "attacker")
                 .exchange()
-                .expectStatus().isEqualTo(HttpStatus.FOUND)
-                .expectHeader().valueEquals("Location",
-                        "https://customer.posselect.com/login?redirect_uri=https%3A%2F%2Fcustomer.posselect.com%2Fapi%2Freviews%2Fme");
+                .expectStatus().isEqualTo(HttpStatus.UNAUTHORIZED)
+                .expectHeader().contentTypeCompatibleWith("application/json")
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectHeader().doesNotExist("Location")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401)
+                .jsonPath("$.error").isEqualTo("Unauthorized");
 
         client.post().uri("/api/reviews/1/report").header("Host", CUSTOMER)
+                .header("Accept", "text/html")
                 .header("X-User-Id", "attacker")
                 .exchange()
-                .expectStatus().isEqualTo(HttpStatus.FOUND);
+                .expectStatus().isEqualTo(HttpStatus.UNAUTHORIZED)
+                .expectHeader().contentTypeCompatibleWith("application/json")
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectHeader().doesNotExist("Location");
 
         assertThat(ARRIVED).isEmpty();
 
@@ -739,18 +756,25 @@ class GatewayHttpIntegrationTest {
     }
 
     @Test
-    void 비인증_1대1문의_API는_customer_호스트에서_로그인_302로_차단된다() {
+    void 비인증_1대1문의_API는_customer_호스트에서_401_JSON으로_차단된다() {
         client.get().uri("/api/inquiries/me").header("Host", CUSTOMER)
                 .header("X-User-Id", "attacker")
                 .exchange()
-                .expectStatus().isEqualTo(HttpStatus.FOUND)
-                .expectHeader().valueEquals("Location",
-                        "https://customer.posselect.com/login?redirect_uri=https%3A%2F%2Fcustomer.posselect.com%2Fapi%2Finquiries%2Fme");
+                .expectStatus().isEqualTo(HttpStatus.UNAUTHORIZED)
+                .expectHeader().contentTypeCompatibleWith("application/json")
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectHeader().doesNotExist("Location")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401)
+                .jsonPath("$.error").isEqualTo("Unauthorized");
 
         client.post().uri("/api/inquiries").header("Host", CUSTOMER)
                 .header("X-User-Id", "attacker")
                 .exchange()
-                .expectStatus().isEqualTo(HttpStatus.FOUND);
+                .expectStatus().isEqualTo(HttpStatus.UNAUTHORIZED)
+                .expectHeader().contentTypeCompatibleWith("application/json")
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectHeader().doesNotExist("Location");
 
         assertThat(ARRIVED).isEmpty();
     }
@@ -880,5 +904,45 @@ class GatewayHttpIntegrationTest {
                 .expectHeader().contentTypeCompatibleWith("text/html")
                 .expectBody(String.class)
                 .isEqualTo("<!DOCTYPE html><html><body>Next.js custom not-found.tsx</body></html>");
+    }
+
+    @Test
+    void 레거시_leedohyun_쇼핑몰_호스트는_경로와_쿼리를_유지한_채_301_리다이렉트된다() {
+        Map<String, String> redirects = Map.of(
+                "customer.leedohyun.com", "customer.posselect.com",
+                "home.leedohyun.com", "www.posselect.com",
+                "product.leedohyun.com", "product.posselect.com",
+                "admin.leedohyun.com", "admin.posselect.com",
+                "keycloak.leedohyun.com", "keycloak.posselect.com");
+
+        redirects.forEach((legacyHost, canonicalHost) -> client.get()
+                .uri("/some/path?foo=bar&baz=1")
+                .header("Host", legacyHost)
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.MOVED_PERMANENTLY)
+                .expectHeader().valueEquals("Location", "https://" + canonicalHost + "/some/path?foo=bar&baz=1"));
+
+        assertThat(ARRIVED).isEmpty();
+    }
+
+    @Test
+    void 큰_JSON_응답은_Accept_Encoding_gzip_요청에_gzip으로_압축된다() {
+        ConnectionProvider connections = ConnectionProvider.create("gzip-test", 2);
+        try {
+            HttpClient http = HttpClient.create(connections).compress(false).baseUrl("http://localhost:" + port);
+            String encoding = http.headers(h -> {
+                        h.set("Host", PRODUCT);
+                        h.set("Accept-Encoding", "gzip");
+                    })
+                    .get()
+                    .uri("/api/products/large-json")
+                    .responseSingle((response, body) -> body.asByteArray()
+                            .thenReturn(response.responseHeaders().get("Content-Encoding")))
+                    .block(Duration.ofSeconds(10));
+
+            assertThat(encoding).isEqualTo("gzip");
+        } finally {
+            connections.dispose();
+        }
     }
 }

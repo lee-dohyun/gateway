@@ -16,13 +16,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpCookie;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ServerWebExchange;
 
+import com.dh.gateway.error.GatewayErrorHtmlRenderer;
 import com.dh.gateway.filter.CorrelationIdFilter;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.jwk.JWK;
@@ -155,14 +160,14 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
         HttpCookie cookie = request.getCookies().getFirst(ACCESS_TOKEN_COOKIE);
         if (cookie == null) {
-            return redirectToLogin(exchange);
+            return rejectUnauthenticated(exchange);
         }
 
         return verify(cookie.getValue())
                 .flatMap(claims -> chain.filter(withVerifiedUser(exchange, request, claims, cookie.getValue())))
                 .onErrorResume(e -> {
                     logger.debug("JWT 검증 실패: {}", e.getMessage());
-                    return redirectToLogin(exchange);
+                    return rejectUnauthenticated(exchange);
                 });
     }
 
@@ -326,6 +331,40 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             }
         }
         return parsed;
+    }
+
+    /**
+     * 보호 호스트에서 미인증·만료 요청을 거절한다.
+     *
+     * <p>{@code /api/**} 또는 비-HTML 요청은 로그인 페이지 302 를 따라가면 {@code fetch} 가 200 HTML 을 받고
+     * JSON 파싱에서 오동작하므로 401 JSON({@code Cache-Control: no-store})을 반환한다. 브라우저 페이지
+     * 요청({@code Accept: text/html})만 기존처럼 로그인 화면으로 302 리다이렉트한다.
+     *
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/gateway/issues/460">gateway#460</a>
+     */
+    private Mono<Void> rejectUnauthenticated(ServerWebExchange exchange) {
+        String path = exchange.getRequest().getURI().getPath();
+        if (path.startsWith("/api/") || !GatewayErrorHtmlRenderer.wantsHtml(exchange)) {
+            return writeUnauthorizedJson(exchange);
+        }
+        return redirectToLogin(exchange);
+    }
+
+    private Mono<Void> writeUnauthorizedJson(ServerWebExchange exchange) {
+        byte[] body = GatewayErrorHtmlRenderer.renderJson(HttpStatus.UNAUTHORIZED.value())
+                .getBytes(StandardCharsets.UTF_8);
+        ServerHttpResponse response = exchange.getResponse();
+        response.setStatusCode(HttpStatus.UNAUTHORIZED);
+        response.getHeaders().setContentType(GatewayErrorHtmlRenderer.APPLICATION_JSON_UTF8);
+        response.getHeaders().set(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.getHeaders().setContentLength(body.length);
+        if (HttpMethod.HEAD.equals(exchange.getRequest().getMethod())) {
+            return response.setComplete();
+        }
+        DataBuffer buffer = response.bufferFactory().wrap(body);
+        return response.writeWith(Mono.just(buffer));
     }
 
     private Mono<Void> redirectToLogin(ServerWebExchange exchange) {

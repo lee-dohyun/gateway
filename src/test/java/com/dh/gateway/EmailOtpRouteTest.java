@@ -60,9 +60,9 @@ class EmailOtpRouteTest {
             "POST, customer.posselect.com, /api/auth/email/send-otp,   auth-api-email-otp",
             "POST, www.posselect.com,      /api/auth/email/send-otp,   auth-api-email-otp",
             "POST, home.posselect.com,     /api/auth/email/send-otp,   auth-api-email-otp",
-            // 확인·가입은 일반 인증 라우트를 그대로 쓴다
+            // 확인은 일반 인증 라우트, 가입은 별도 가입 한도 라우트를 쓴다(gateway#460)
             "POST, customer.posselect.com, /api/auth/email/verify-otp, auth-api",
-            "POST, customer.posselect.com, /api/auth/signup,           auth-api",
+            "POST, customer.posselect.com, /api/auth/signup,           auth-api-signup",
     })
     void 발송만_좁은_한도의_라우트로_간다(String method, String host, String path, String expectedRoute) {
         MockServerWebExchange exchange = MockServerWebExchange.from(

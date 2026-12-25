@@ -6,12 +6,16 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.reactive.function.client.WebClient;
+
+import com.dh.gateway.error.GatewayErrorHtmlRenderer;
 
 import reactor.core.publisher.Mono;
 
@@ -69,11 +73,12 @@ class JwtAuthenticationFilterPublicPathTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "/mypage", "/cart", "/api/orders" })
-    void 보호_경로는_쿠키가_없으면_로그인으로_302된다(String path) {
+    @ValueSource(strings = { "/mypage", "/cart" })
+    void 보호_HTML_페이지는_쿠키가_없으면_로그인으로_302된다(String path) {
         AtomicBoolean forwarded = new AtomicBoolean(false);
         MockServerWebExchange exchange = MockServerWebExchange.from(
-                MockServerHttpRequest.get("https://" + PROTECTED_HOST + path));
+                MockServerHttpRequest.get("https://" + PROTECTED_HOST + path)
+                        .header(HttpHeaders.ACCEPT, "text/html,application/xhtml+xml"));
 
         filter.filter(exchange, e -> {
             forwarded.set(true);
@@ -82,5 +87,75 @@ class JwtAuthenticationFilterPublicPathTest {
 
         assertThat(forwarded).isFalse();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FOUND);
+        assertThat(exchange.getResponse().getHeaders().getLocation())
+                .hasToString("https://" + PROTECTED_HOST + "/login?redirect_uri="
+                        + "https%3A%2F%2F" + PROTECTED_HOST + path.replace("/", "%2F"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "/api/orders", "/api/orders/mine", "/api/reviews/me", "/api/inquiries/me" })
+    void 보호_API_경로는_쿠키가_없으면_401_JSON과_no_store를_반환한다(String path) {
+        AtomicBoolean forwarded = new AtomicBoolean(false);
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("https://" + PROTECTED_HOST + path)
+                        .header(HttpHeaders.ACCEPT, "application/json"));
+
+        filter.filter(exchange, e -> {
+            forwarded.set(true);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getHeaders().getContentType())
+                .isEqualTo(GatewayErrorHtmlRenderer.APPLICATION_JSON_UTF8);
+        assertThat(exchange.getResponse().getHeaders().getFirst(HttpHeaders.CACHE_CONTROL))
+                .isEqualTo("no-store");
+        assertThat(exchange.getResponse().getHeaders().getLocation()).isNull();
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .isEqualTo(GatewayErrorHtmlRenderer.renderJson(401));
+    }
+
+    @Test
+    void 보호_API_경로는_Accept_text_html이어도_401_JSON을_반환한다() {
+        AtomicBoolean forwarded = new AtomicBoolean(false);
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("https://" + PROTECTED_HOST + "/api/orders")
+                        .header(HttpHeaders.ACCEPT, "text/html,application/xhtml+xml"));
+
+        filter.filter(exchange, e -> {
+            forwarded.set(true);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getHeaders().getContentType())
+                .isEqualTo(GatewayErrorHtmlRenderer.APPLICATION_JSON_UTF8);
+        assertThat(exchange.getResponse().getHeaders().getFirst(HttpHeaders.CACHE_CONTROL))
+                .isEqualTo("no-store");
+        assertThat(exchange.getResponse().getHeaders().getLocation()).isNull();
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .isEqualTo(GatewayErrorHtmlRenderer.renderJson(401));
+    }
+
+    @Test
+    void 비_HTML_보호_페이지_요청도_302가_아니라_401_JSON을_반환한다() {
+        AtomicBoolean forwarded = new AtomicBoolean(false);
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("https://" + PROTECTED_HOST + "/mypage"));
+
+        filter.filter(exchange, e -> {
+            forwarded.set(true);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getHeaders().getContentType())
+                .isEqualTo(GatewayErrorHtmlRenderer.APPLICATION_JSON_UTF8);
+        assertThat(exchange.getResponse().getHeaders().getFirst(HttpHeaders.CACHE_CONTROL))
+                .isEqualTo("no-store");
+        assertThat(exchange.getResponse().getHeaders().getLocation()).isNull();
     }
 }

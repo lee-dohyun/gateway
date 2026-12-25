@@ -56,18 +56,4 @@ public class RateLimiterConfig {
             return Mono.just("ip_" + resolveClientAddress(exchange));
         };
     }
-
-    /**
-     * 파트너사 API용 Rate Limiter KeyResolver (X-Partner-Id 헤더 기반)
-     */
-    @Bean
-    public KeyResolver partnerKeyResolver() {
-        return exchange -> {
-            String partnerId = exchange.getRequest().getHeaders().getFirst("X-Partner-Id");
-            if (partnerId != null && !partnerId.isEmpty()) {
-                return Mono.just("partner_" + partnerId);
-            }
-            return Mono.just("anonymous_partner_" + resolveClientAddress(exchange));
-        };
-    }
 }

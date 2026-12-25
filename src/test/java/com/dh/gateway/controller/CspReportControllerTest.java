@@ -2,8 +2,10 @@ package com.dh.gateway.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -206,5 +208,114 @@ class CspReportControllerTest {
             assertThat(response.getStatusCode()).as("body=%s", badBody).isEqualTo(HttpStatus.BAD_REQUEST);
         }
         assertThat(logAppender.list).isEmpty();
+    }
+
+    private static final String SIMPLE_LEGACY_REPORT = """
+            {"csp-report":{"document-uri":"https://www.posselect.com/","violated-directive":"script-src","blocked-uri":"http://evil.example/a.js"}}
+            """;
+
+    @Test
+    void 동일_IP에서_분당_30건_초과_리포트는_204를_유지하고_WARN_로깅만_억제한다() {
+        AtomicLong clock = new AtomicLong(1_000_000L);
+        CspReportController throttled = new CspReportController(new ObjectMapper(), clock::get);
+
+        for (int i = 0; i < 35; i++) {
+            MockServerHttpRequest request = MockServerHttpRequest
+                    .post("https://www.posselect.com/api/csp-report")
+                    .header(HttpHeaders.HOST, "www.posselect.com")
+                    .header(HttpHeaders.CONTENT_TYPE, "application/csp-report")
+                    .header("X-Forwarded-For", "198.51.100.10")
+                    .body(SIMPLE_LEGACY_REPORT);
+
+            ResponseEntity<Void> response = throttled.collect(request).block();
+            assertThat(response).isNotNull();
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        }
+
+        assertThat(logAppender.list).hasSize(CspReportController.MAX_LOGGED_REPORTS_PER_WINDOW);
+
+        // 1분 경과 후 윈도우가 초기화되어 로깅이 재개되고 만료 엔트리가 정리된다.
+        clock.addAndGet(CspReportController.RATE_LIMIT_WINDOW.toMillis());
+        MockServerHttpRequest afterWindow = MockServerHttpRequest
+                .post("https://www.posselect.com/api/csp-report")
+                .header(HttpHeaders.HOST, "www.posselect.com")
+                .header(HttpHeaders.CONTENT_TYPE, "application/csp-report")
+                .header("X-Forwarded-For", "198.51.100.10")
+                .body(SIMPLE_LEGACY_REPORT);
+
+        assertThat(throttled.collect(afterWindow).block().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(logAppender.list).hasSize(CspReportController.MAX_LOGGED_REPORTS_PER_WINDOW + 1);
+    }
+
+    @Test
+    void X_Forwarded_For_앞부분을_위조해도_마지막_IP가_같으면_제한을_우회할_수_없다() {
+        AtomicLong clock = new AtomicLong(2_000_000L);
+        CspReportController throttled = new CspReportController(new ObjectMapper(), clock::get);
+
+        for (int i = 0; i < 32; i++) {
+            MockServerHttpRequest request = MockServerHttpRequest
+                    .post("https://www.posselect.com/api/csp-report")
+                    .header(HttpHeaders.HOST, "www.posselect.com")
+                    .header(HttpHeaders.CONTENT_TYPE, "application/csp-report")
+                    .header("X-Forwarded-For", "203.0.113." + i + ", 198.51.100.77")
+                    .body(SIMPLE_LEGACY_REPORT);
+            assertThat(throttled.collect(request).block().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        }
+        assertThat(logAppender.list).hasSize(CspReportController.MAX_LOGGED_REPORTS_PER_WINDOW);
+
+        // 다른 마지막 IP 는 별도 버킷으로 정상 로깅된다.
+        MockServerHttpRequest otherIp = MockServerHttpRequest
+                .post("https://www.posselect.com/api/csp-report")
+                .header(HttpHeaders.HOST, "www.posselect.com")
+                .header(HttpHeaders.CONTENT_TYPE, "application/csp-report")
+                .header("X-Forwarded-For", "198.51.100.88")
+                .body(SIMPLE_LEGACY_REPORT);
+        assertThat(throttled.collect(otherIp).block().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(logAppender.list).hasSize(CspReportController.MAX_LOGGED_REPORTS_PER_WINDOW + 1);
+    }
+
+    @Test
+    void remoteAddress가_null이거나_unresolved여도_예외_없이_처리한다() {
+        AtomicLong clock = new AtomicLong(3_000_000L);
+        CspReportController throttled = new CspReportController(new ObjectMapper(), clock::get);
+
+        MockServerHttpRequest nullRemote = MockServerHttpRequest
+                .post("https://www.posselect.com/api/csp-report")
+                .header(HttpHeaders.HOST, "www.posselect.com")
+                .header(HttpHeaders.CONTENT_TYPE, "application/csp-report")
+                .body(SIMPLE_LEGACY_REPORT);
+        assertThat(throttled.collect(nullRemote).block().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+
+        MockServerHttpRequest unresolvedRemote = MockServerHttpRequest
+                .post("https://www.posselect.com/api/csp-report")
+                .header(HttpHeaders.HOST, "www.posselect.com")
+                .header(HttpHeaders.CONTENT_TYPE, "application/csp-report")
+                .remoteAddress(InetSocketAddress.createUnresolved("proxy-host", 12345))
+                .body(SIMPLE_LEGACY_REPORT);
+        assertThat(throttled.collect(unresolvedRemote).block().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(logAppender.list).hasSize(2);
+    }
+
+    @Test
+    void Reporting_API_배치도_항목별로_분당_30건_한도를_적용한다() {
+        AtomicLong clock = new AtomicLong(4_000_000L);
+        CspReportController throttled = new CspReportController(new ObjectMapper(), clock::get);
+
+        String entry = """
+                {"type":"csp-violation","url":"https://www.posselect.com/","body":{"effectiveDirective":"script-src","blockedURL":"http://evil.example/a.js"}}""";
+        String batch = "[" + String.join(",", java.util.Collections.nCopies(20, entry)) + "]";
+
+        for (int i = 0; i < 2; i++) {
+            MockServerHttpRequest request = MockServerHttpRequest
+                    .post("https://www.posselect.com/api/csp-report")
+                    .header(HttpHeaders.HOST, "www.posselect.com")
+                    .header(HttpHeaders.CONTENT_TYPE, "application/reports+json")
+                    .header("X-Forwarded-For", "198.51.100.99")
+                    .body(batch);
+            assertThat(throttled.collect(request).block().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        }
+
+        // 배치 20건 x 2회 = 40건 요청이지만 30건만 로깅된다.
+        assertThat(logAppender.list).hasSize(CspReportController.MAX_LOGGED_REPORTS_PER_WINDOW);
     }
 }

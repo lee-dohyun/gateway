@@ -12,10 +12,13 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.reactive.function.client.WebClient;
+
+import com.dh.gateway.error.GatewayErrorHtmlRenderer;
 
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -51,6 +54,7 @@ class JwtAuthenticationFilterReactiveTest {
     void 보호_경로에서_형식이_깨진_JWT_쿠키는_체인을_타지_않고_로그인으로_302된다() {
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.get("https://" + PROTECTED_HOST + "/mypage")
+                        .header(HttpHeaders.ACCEPT, "text/html,application/xhtml+xml")
                         .header("Cookie", "ACCESS_TOKEN=not-a-valid-jwt"));
 
         StepVerifier.create(filter.filter(exchange, chain))
@@ -60,6 +64,27 @@ class JwtAuthenticationFilterReactiveTest {
         assertThat(exchange.getResponse().getHeaders().getLocation())
                 .hasToString("https://" + PROTECTED_HOST + "/login?redirect_uri="
                         + "https%3A%2F%2F" + PROTECTED_HOST + "%2Fmypage");
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void 보호_API_경로에서_형식이_깨진_JWT_쿠키는_Accept_text_html이어도_401_JSON을_반환한다() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("https://" + PROTECTED_HOST + "/api/orders/mine")
+                        .header(HttpHeaders.ACCEPT, "text/html,application/xhtml+xml")
+                        .header("Cookie", "ACCESS_TOKEN=not-a-valid-jwt"));
+
+        StepVerifier.create(filter.filter(exchange, chain))
+                .verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getHeaders().getContentType())
+                .isEqualTo(GatewayErrorHtmlRenderer.APPLICATION_JSON_UTF8);
+        assertThat(exchange.getResponse().getHeaders().getFirst(HttpHeaders.CACHE_CONTROL))
+                .isEqualTo("no-store");
+        assertThat(exchange.getResponse().getHeaders().getLocation()).isNull();
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .isEqualTo(GatewayErrorHtmlRenderer.renderJson(401));
         verify(chain, never()).filter(any());
     }
 }

@@ -46,15 +46,6 @@ class RateLimiterConfigTest {
     }
 
     @Test
-    void partnerKeyResolver는_파트너_헤더_없이_unresolved_주소여도_NPE_없이_폴백한다() {
-        KeyResolver resolver = config.partnerKeyResolver();
-
-        String key = resolver.resolve(exchangeWithUnresolvedRemoteAddress()).block();
-
-        assertThat(key).isEqualTo("anonymous_partner_proxy-internal-host");
-    }
-
-    @Test
     void userKeyResolver는_정상_resolved_주소에서_기존_동작을_유지한다() {
         KeyResolver resolver = config.userKeyResolver();
         MockServerWebExchange exchange = MockServerWebExchange.from(

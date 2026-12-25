@@ -95,6 +95,7 @@ class JwtAuthenticationFilterJwksCooldownTest {
     private MockServerWebExchange exchangeWithToken(String token) {
         return MockServerWebExchange.from(
                 MockServerHttpRequest.get("https://" + PROTECTED_HOST + "/mypage")
+                        .header(HttpHeaders.ACCEPT, "text/html,application/xhtml+xml")
                         .cookie(new HttpCookie("ACCESS_TOKEN", token)));
     }
 
