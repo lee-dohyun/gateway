@@ -732,6 +732,33 @@ spring:
                        redis-rate-limiter.burstCapacity: 50
                        key-resolver: "#{@ipKeyResolver}"
                   uri: http://admin-front.customer.svc.cluster.local:3000
+               # 직원 가입 신청(gateway#434). 아래 partner-front-signup* 과 같은 이유·같은 한도다. admin-front-api 보다 앞이어야 한다.
+               -  id: admin-front-signup-otp
+                  predicates:
+                  - Host=admin.posselect.com
+                  - Path=/api/signup/send-otp,/api/signup/send-otp/
+                  - Method=POST
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 1
+                       redis-rate-limiter.requestedTokens: 20
+                       redis-rate-limiter.burstCapacity: 100
+                       key-resolver: "#{@ipKeyResolver}"
+                  uri: http://admin-front.customer.svc.cluster.local:3000
+               -  id: admin-front-signup
+                  predicates:
+                  - Host=admin.posselect.com
+                  - Path=/api/signup,/api/signup/,/api/signup/verify-otp,/api/signup/verify-otp/
+                  - Method=POST
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 1
+                       redis-rate-limiter.requestedTokens: 10
+                       redis-rate-limiter.burstCapacity: 100
+                       key-resolver: "#{@ipKeyResolver}"
+                  uri: http://admin-front.customer.svc.cluster.local:3000
                # 2026-08-14 보안 사고 대응(Redmine msa #155): admin-front는 다른 프론트와
                # 달리 /api/admin/**, /api/login 등을 게이트웨이 라우트 분리 없이 자기 자신이
                # 직접 처리한다. 그래서 store-front 방식대로 통째로 막으면 관리자 로그인/상품

@@ -30,7 +30,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import reactor.core.publisher.Mono;
 
 /**
- * 가입 신청 경로의 레이트리밋을 고정한다(gateway#433). 로그인 전에 아무나 메일 발송을 일으킬 수 있는 경로라,
+ * 가입 신청 경로의 레이트리밋을 고정한다(gateway#433, gateway#434). 로그인 전에 아무나 메일 발송을 일으킬 수 있는 경로라,
  * {@code /api/**} 를 통째로 받는 라우트 뒤로 밀리면 한도가 조용히 사라진다.
  */
 @SpringBootTest
@@ -74,6 +74,18 @@ class SignupRateLimitRouteTest {
             "POST, partner.posselect.com, /signup, partner-front-block-write",
             "POST, partner.posselect.com, /api/login, partner-front-login",
             "POST, partner.posselect.com, /api/partner/products, partner-front-api",
+            "POST, admin.posselect.com, /api/signup/send-otp, admin-front-signup-otp",
+            "POST, admin.posselect.com, /api/signup/send-otp/, admin-front-signup-otp",
+            "POST, admin.posselect.com, /api/signup/send%2Dotp, admin-front-signup-otp",
+            "POST, admin.posselect.com, /api/signup/verify-otp, admin-front-signup",
+            "POST, admin.posselect.com, /api/signup/verify-otp/, admin-front-signup",
+            "POST, admin.posselect.com, /api/signup, admin-front-signup",
+            "POST, admin.posselect.com, /api/signup/, admin-front-signup",
+            "GET, admin.posselect.com, /api/signup, admin-front-api",
+            "GET, admin.posselect.com, /signup, admin-front",
+            "POST, admin.posselect.com, /signup, admin-front-block-write",
+            "POST, admin.posselect.com, /api/login, admin-front-login",
+            "POST, admin.posselect.com, /api/admin/products, admin-front-api",
     })
     void 가입_신청_POST_만_한도_라우트가_먼저_잡는다(String method, String host, String path, String expected) {
         MockServerWebExchange exchange = MockServerWebExchange.from(
@@ -88,7 +100,9 @@ class SignupRateLimitRouteTest {
     @ParameterizedTest(name = "{0}: 연속 {2}회")
     @CsvSource({
             "partner-front-signup-otp, partner-front-api, 5, 20",
+            "admin-front-signup-otp, admin-front-api, 5, 20",
             "partner-front-signup, partner-front-api, 10, 10",
+            "admin-front-signup, admin-front-api, 10, 10",
     })
     void 한도는_클라이언트_주소_기준이고_실제_Redis_에서_정한_횟수만_허용한다(
             String routeId, String apiRouteId, int burst, String requestedTokens) {
