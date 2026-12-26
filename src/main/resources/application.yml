@@ -768,6 +768,36 @@ spring:
                        redis-rate-limiter.burstCapacity: 50
                        key-resolver: "#{@ipKeyResolver}"
                   uri: http://partner-front.customer.svc.cluster.local:3000
+               # 협력사 가입 신청(gateway#433). 로그인 전에 누구나 부르므로 클라이언트 주소당 한도를 둔다. 주소(이메일)당 한도와
+               # 인증번호 실패 횟수는 auth.api 가 따로 건다. partner-front-api 보다 앞이어야 한다(SignupRateLimitRouteTest 고정).
+               # - 인증번호 발송: 연속 5회(100/20), 이후 20초에 1회 — 고객용 auth-api-email-otp 와 같은 숫자
+               # - 인증번호 확인·신청 제출: 연속 10회(100/10), 이후 10초에 1회. 제출은 비밀번호 해시 계산이 무겁다.
+               -  id: partner-front-signup-otp
+                  predicates:
+                  - Host=partner.posselect.com
+                  - Path=/api/signup/send-otp,/api/signup/send-otp/
+                  - Method=POST
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 1
+                       redis-rate-limiter.requestedTokens: 20
+                       redis-rate-limiter.burstCapacity: 100
+                       key-resolver: "#{@ipKeyResolver}"
+                  uri: http://partner-front.customer.svc.cluster.local:3000
+               -  id: partner-front-signup
+                  predicates:
+                  - Host=partner.posselect.com
+                  - Path=/api/signup,/api/signup/,/api/signup/verify-otp,/api/signup/verify-otp/
+                  - Method=POST
+                  filters:
+                  - name: RequestRateLimiter
+                    args:
+                       redis-rate-limiter.replenishRate: 1
+                       redis-rate-limiter.requestedTokens: 10
+                       redis-rate-limiter.burstCapacity: 100
+                       key-resolver: "#{@ipKeyResolver}"
+                  uri: http://partner-front.customer.svc.cluster.local:3000
                # partner.posselect.com = 파트너센터(외부 판매자 상품 등록, lee-dohyun/partner.front, gateway#279).
                # admin-front 와 같은 BFF 패턴 — /api/** 는 앱 자신의 route handler(로그인·중계·업로드)가 받고,
                # 그 외 페이지 경로로 오는 쓰기 요청은 막는다. protected-hosts 에 넣지 않는다: 인증은 partner realm
