@@ -86,6 +86,12 @@ spring:
                   proto-enabled: false
                   port-enabled: false
                   host-append: false
+               # 프론트(Next.js)는 쉬는 연결을 약 6초 뒤에 닫는다(응답 헤더는 Keep-Alive: timeout=5). 닫히는 순간에
+               # 그 연결로 요청을 보내면 응답 없이 끊겨 5xx 가 되므로, 게이트웨이가 먼저 버린다(gateway#459).
+               # 백엔드 중 가장 짧은 keep-alive 보다 작아야 한다.
+               httpclient:
+                  pool:
+                     max-idle-time: 4s
                routes:
                -  id: tool
                   predicates:

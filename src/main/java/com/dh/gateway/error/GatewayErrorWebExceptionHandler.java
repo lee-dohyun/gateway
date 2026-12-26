@@ -23,7 +23,9 @@ import org.springframework.web.ErrorResponse;
 import org.springframework.web.server.ServerWebExchange;
 
 import io.netty.channel.ConnectTimeoutException;
+import io.netty.channel.unix.Errors.NativeIoException;
 import reactor.core.publisher.Mono;
+import reactor.netty.channel.AbortedException;
 import reactor.netty.http.client.PrematureCloseException;
 
 /**
@@ -102,7 +104,9 @@ public class GatewayErrorWebExceptionHandler implements ErrorWebExceptionHandler
                     || cursor instanceof UnknownHostException
                     || cursor instanceof SocketException
                     || cursor instanceof ClosedChannelException
-                    || cursor instanceof PrematureCloseException) {
+                    || cursor instanceof PrematureCloseException
+                    || cursor instanceof AbortedException
+                    || cursor instanceof NativeIoException) {
                 return HttpStatus.BAD_GATEWAY;
             }
             cursor = cursor.getCause();

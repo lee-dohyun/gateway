@@ -12,6 +12,8 @@ import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.ResponseStatusException;
 
+import reactor.netty.channel.AbortedException;
+
 class GatewayErrorWebExceptionHandlerTest {
 
     private final GatewayErrorWebExceptionHandler handler = new GatewayErrorWebExceptionHandler();
@@ -59,6 +61,19 @@ class GatewayErrorWebExceptionHandlerTest {
                 .doesNotContain("store-front.customer.svc.cluster.local")
                 .doesNotContain("10.43.0.10")
                 .doesNotContain("ConnectException");
+    }
+
+    /** 요청을 보내기 전에 백엔드 연결이 닫힌 경우. 게이트웨이 내부 오류(500)가 아니라 백엔드 연결 실패다(gateway#459). */
+    @Test
+    void returns502WhenUpstreamConnectionClosedBeforeSend() {
+        MockServerHttpRequest request = MockServerHttpRequest.get("https://www.posselect.com/")
+                .header(HttpHeaders.ACCEPT, "text/html")
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        handler.handle(exchange, AbortedException.beforeSend()).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
     }
 
     @Test
