@@ -82,6 +82,11 @@ class KeycloakPublicPathRouteTest {
                 // 클라이언트 동적 등록
                 Arguments.of(HttpMethod.POST, "/realms/customer/clients-registrations/default"),
                 Arguments.of(HttpMethod.POST, "/realms/customer/clients-registrations/openid-connect"),
+                // Keycloak 자체 가입 화면(gateway#469)
+                Arguments.of(HttpMethod.GET, "/realms/customer/protocol/openid-connect/registrations"),
+                Arguments.of(HttpMethod.GET, "/realms/customer/login-actions/registration"),
+                Arguments.of(HttpMethod.POST, "/realms/customer/login-actions/registration"),
+                Arguments.of(HttpMethod.POST, "/realms/customer/login-actions/%72egistration"),
                 // Keycloak 이 해석해 주는 변형 — 2026-10-24 실측으로 master realm 이 200 으로 열렸다
                 Arguments.of(HttpMethod.GET, "/realms/%6Daster/.well-known/openid-configuration"),
                 Arguments.of(HttpMethod.GET, "/realms/master;x=1/.well-known/openid-configuration"),
