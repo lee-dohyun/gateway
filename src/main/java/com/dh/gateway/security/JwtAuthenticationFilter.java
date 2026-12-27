@@ -112,19 +112,21 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     "/_next/", "/favicon.ico", "/icon.svg");
 
     static final Duration DEFAULT_MIN_REFETCH_INTERVAL = Duration.ofSeconds(30);
+    static final Duration DEFAULT_MIN_FAILURE_RETRY_INTERVAL = Duration.ofSeconds(1);
 
     private final GatewaySecurityProperties properties;
     private final WebClient keycloakClient;
     private final Duration minRefetchInterval;
+    private final Duration minFailureRetryInterval;
     private final Supplier<Instant> clock;
     private final Map<String, RSAKey> keyCache = new ConcurrentHashMap<>();
     private final Object jwksLock = new Object();
-    private volatile Instant lastFetch = Instant.MIN;
+    private volatile Instant nextAllowedFetch = Instant.MIN;
     private Mono<Map<String, RSAKey>> inFlightFetch;
 
     @Autowired
     public JwtAuthenticationFilter(WebClient.Builder builder, GatewaySecurityProperties properties) {
-        this(builder, properties, DEFAULT_MIN_REFETCH_INTERVAL, Instant::now);
+        this(builder, properties, DEFAULT_MIN_REFETCH_INTERVAL, DEFAULT_MIN_FAILURE_RETRY_INTERVAL, Instant::now);
     }
 
     /** 테스트용 생성자: 재조회 최소 간격과 시계를 주입해 쿨다운·키 회전 동작을 검증한다(gateway#443). */
@@ -133,8 +135,25 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             GatewaySecurityProperties properties,
             Duration minRefetchInterval,
             Supplier<Instant> clock) {
+        this(builder, properties, minRefetchInterval, DEFAULT_MIN_FAILURE_RETRY_INTERVAL, clock);
+    }
+
+    /**
+     * 테스트용 생성자: 성공/실패 시 재조회 최소 간격과 시계를 주입한다.
+     *
+     * @author antigravity
+     * @since 2026-12-27
+     * @see <a href="https://github.com/lee-dohyun/gateway/issues/456">gateway#456</a>
+     */
+    JwtAuthenticationFilter(
+            WebClient.Builder builder,
+            GatewaySecurityProperties properties,
+            Duration minRefetchInterval,
+            Duration minFailureRetryInterval,
+            Supplier<Instant> clock) {
         this.properties = properties;
         this.minRefetchInterval = minRefetchInterval;
+        this.minFailureRetryInterval = minFailureRetryInterval;
         this.clock = clock;
         this.keycloakClient = builder
                 .baseUrl(properties.getKeycloakRealmUrl())
@@ -272,8 +291,15 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
     /**
      * Keycloak JWKS 공개키를 논블로킹으로 조회·캐시한다(gateway#443, product.api#78 패턴 전파).
-     * 미등록 kid 가 올 때마다 HTTP 호출이 나가지 않도록 {@code minRefetchInterval}(기본 30초) 동안
-     * 재조회를 제한하고, 동시 요청은 하나의 {@code inFlightFetch} 로 합친다.
+     *
+     * <p>조회에 성공한 경우에만 {@code minRefetchInterval}(기본 30초) 동안 재조회를 제한해
+     * 미등록 kid 폭주를 막고, 조회·파싱 실패·빈 응답 시에는 짧은 {@code minFailureRetryInterval}(기본 1초)
+     * 백오프를 적용해 요청 폭주를 막으면서도 Keycloak 복구 직후 정상 로그인을 허용한다.
+     * 동시 요청은 하나의 {@code inFlightFetch} 로 합친다.
+     *
+     * @author antigravity
+     * @since 2026-12-27
+     * @see <a href="https://github.com/lee-dohyun/gateway/issues/456">gateway#456</a>
      */
     private Mono<RSAKey> resolveKey(String kid) {
         if (kid == null || kid.isBlank()) {
@@ -293,22 +319,37 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                 fetchMono = inFlightFetch;
             } else {
                 Instant now = clock.get();
-                if (!lastFetch.equals(Instant.MIN) && now.isBefore(lastFetch.plus(minRefetchInterval))) {
+                if (now.isBefore(nextAllowedFetch)) {
                     return Mono.error(new IllegalStateException("JWKS 재조회 제한 중: " + kid));
                 }
-                lastFetch = now;
+                @SuppressWarnings("unchecked")
+                Mono<Map<String, RSAKey>>[] ref = new Mono[1];
                 fetchMono = keycloakClient.get()
                         .uri("/protocol/openid-connect/certs")
                         .retrieve()
                         .bodyToMono(String.class)
                         .timeout(Duration.ofSeconds(3))
+                        .switchIfEmpty(Mono.error(new IllegalStateException("JWKS 응답이 비어 있음")))
                         .flatMap(body -> Mono.fromCallable(() -> parseAndCacheJwkSet(body)))
+                        .doOnSuccess(keys -> {
+                            synchronized (jwksLock) {
+                                nextAllowedFetch = clock.get().plus(minRefetchInterval);
+                            }
+                        })
+                        .doOnError(err -> {
+                            synchronized (jwksLock) {
+                                nextAllowedFetch = clock.get().plus(minFailureRetryInterval);
+                            }
+                        })
                         .doFinally(sig -> {
                             synchronized (jwksLock) {
-                                inFlightFetch = null;
+                                if (inFlightFetch == ref[0]) {
+                                    inFlightFetch = null;
+                                }
                             }
                         })
                         .cache();
+                ref[0] = fetchMono;
                 inFlightFetch = fetchMono;
             }
         }

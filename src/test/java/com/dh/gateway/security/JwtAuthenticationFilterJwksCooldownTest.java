@@ -158,4 +158,121 @@ class JwtAuthenticationFilterJwksCooldownTest {
         assertThat(noKid.getResponse().getStatusCode()).isEqualTo(HttpStatus.FOUND);
         assertThat(fetches.get()).isEqualTo(0);
     }
+
+    @Test
+    void 첫_조회가_실패하면_0_5초_안에는_재조회하지_않고_1초_뒤_재조회해_키를_돌려준다() throws Exception {
+        AtomicInteger fetches = new AtomicInteger();
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-27T00:00:00Z"));
+        String validBody = new JWKSet(keyA.toPublicJWK()).toString();
+        WebClient.Builder builder = WebClient.builder().exchangeFunction(req -> {
+            if (fetches.incrementAndGet() == 1) {
+                return Mono.error(new RuntimeException("keycloak unreachable"));
+            }
+            return Mono.just(ClientResponse.create(HttpStatus.OK)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    .body(validBody)
+                    .build());
+        });
+        GatewaySecurityProperties props = new GatewaySecurityProperties();
+        props.setProtectedHosts(List.of(PROTECTED_HOST));
+        props.setLoginUrl("https://" + PROTECTED_HOST + "/login");
+        props.setKeycloakRealmUrl("http://keycloak.local/realms/customer");
+        props.setKeycloakIssuer(ISSUER);
+        JwtAuthenticationFilter filter = new JwtAuthenticationFilter(builder, props, Duration.ofSeconds(30), now::get);
+        GatewayFilterChain chain = mock(GatewayFilterChain.class);
+        when(chain.filter(any())).thenReturn(Mono.empty());
+        String token = signToken(keyA, true);
+
+        // 1차: 실패 → 302
+        MockServerWebExchange first = exchangeWithToken(token);
+        StepVerifier.create(filter.filter(first, chain)).verifyComplete();
+        assertThat(first.getResponse().getStatusCode()).isEqualTo(HttpStatus.FOUND);
+        assertThat(fetches.get()).isEqualTo(1);
+
+        // 0.5초 뒤: 짧은 실패 백오프 구간 → 재조회 없이 거부
+        now.set(now.get().plusMillis(500));
+        MockServerWebExchange tooSoon = exchangeWithToken(token);
+        StepVerifier.create(filter.filter(tooSoon, chain)).verifyComplete();
+        assertThat(tooSoon.getResponse().getStatusCode()).isEqualTo(HttpStatus.FOUND);
+        assertThat(fetches.get()).isEqualTo(1);
+
+        // 실패 시점 기준 1초 뒤: 재조회 성공 → 체인 통과
+        now.set(now.get().plusMillis(500));
+        MockServerWebExchange retry = exchangeWithToken(token);
+        StepVerifier.create(filter.filter(retry, chain)).verifyComplete();
+        assertThat(fetches.get()).isEqualTo(2);
+        verify(chain, times(1)).filter(any());
+    }
+
+    @Test
+    void 첫_조회가_파싱_오류로_실패해도_1초_뒤_재조회한다() throws Exception {
+        AtomicInteger fetches = new AtomicInteger();
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-27T00:00:00Z"));
+        String validBody = new JWKSet(keyA.toPublicJWK()).toString();
+        WebClient.Builder builder = WebClient.builder().exchangeFunction(req -> {
+            String body = fetches.incrementAndGet() == 1 ? "not-json" : validBody;
+            return Mono.just(ClientResponse.create(HttpStatus.OK)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    .body(body)
+                    .build());
+        });
+        GatewaySecurityProperties props = new GatewaySecurityProperties();
+        props.setProtectedHosts(List.of(PROTECTED_HOST));
+        props.setLoginUrl("https://" + PROTECTED_HOST + "/login");
+        props.setKeycloakRealmUrl("http://keycloak.local/realms/customer");
+        props.setKeycloakIssuer(ISSUER);
+        JwtAuthenticationFilter filter = new JwtAuthenticationFilter(builder, props, Duration.ofSeconds(30), now::get);
+        GatewayFilterChain chain = mock(GatewayFilterChain.class);
+        when(chain.filter(any())).thenReturn(Mono.empty());
+        String token = signToken(keyA, true);
+
+        MockServerWebExchange first = exchangeWithToken(token);
+        StepVerifier.create(filter.filter(first, chain)).verifyComplete();
+        assertThat(first.getResponse().getStatusCode()).isEqualTo(HttpStatus.FOUND);
+        assertThat(fetches.get()).isEqualTo(1);
+
+        now.set(now.get().plusSeconds(1));
+        MockServerWebExchange retry = exchangeWithToken(token);
+        StepVerifier.create(filter.filter(retry, chain)).verifyComplete();
+        assertThat(fetches.get()).isEqualTo(2);
+        verify(chain, times(1)).filter(any());
+    }
+
+    @Test
+    void 첫_조회가_빈_응답이면_1초_뒤_재조회한다() throws Exception {
+        AtomicInteger fetches = new AtomicInteger();
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-27T00:00:00Z"));
+        String validBody = new JWKSet(keyA.toPublicJWK()).toString();
+        WebClient.Builder builder = WebClient.builder().exchangeFunction(req -> {
+            if (fetches.incrementAndGet() == 1) {
+                return Mono.just(ClientResponse.create(HttpStatus.OK)
+                        .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .build());
+            }
+            return Mono.just(ClientResponse.create(HttpStatus.OK)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    .body(validBody)
+                    .build());
+        });
+        GatewaySecurityProperties props = new GatewaySecurityProperties();
+        props.setProtectedHosts(List.of(PROTECTED_HOST));
+        props.setLoginUrl("https://" + PROTECTED_HOST + "/login");
+        props.setKeycloakRealmUrl("http://keycloak.local/realms/customer");
+        props.setKeycloakIssuer(ISSUER);
+        JwtAuthenticationFilter filter = new JwtAuthenticationFilter(builder, props, Duration.ofSeconds(30), now::get);
+        GatewayFilterChain chain = mock(GatewayFilterChain.class);
+        when(chain.filter(any())).thenReturn(Mono.empty());
+        String token = signToken(keyA, true);
+
+        MockServerWebExchange first = exchangeWithToken(token);
+        StepVerifier.create(filter.filter(first, chain)).verifyComplete();
+        assertThat(first.getResponse().getStatusCode()).isEqualTo(HttpStatus.FOUND);
+        assertThat(fetches.get()).isEqualTo(1);
+
+        now.set(now.get().plusSeconds(1));
+        MockServerWebExchange retry = exchangeWithToken(token);
+        StepVerifier.create(filter.filter(retry, chain)).verifyComplete();
+        assertThat(fetches.get()).isEqualTo(2);
+        verify(chain, times(1)).filter(any());
+    }
 }
