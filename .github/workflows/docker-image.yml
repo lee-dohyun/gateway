@@ -102,6 +102,8 @@ jobs:
           exit-code: "1"
 
   deploy:
+    permissions:
+      contents: read
     needs: build
     # push 뿐 아니라 수동 실행(workflow_dispatch)에서도 배포한다(gateway#419).
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
