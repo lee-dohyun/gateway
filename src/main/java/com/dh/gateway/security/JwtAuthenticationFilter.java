@@ -15,6 +15,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
+import org.springframework.cloud.gateway.route.Route;
+import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpCookie;
@@ -59,6 +61,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
     private static final Logger logger = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
     private static final String ACCESS_TOKEN_COOKIE = "ACCESS_TOKEN";
+    /** application.yml 의 API 스펙 차단 라우트. 백엔드로 가지 않고 404 만 낸다. */
+    private static final String API_DOCS_BLOCK_ROUTE_ID = "api-docs-block";
     private static final String HOME_AUTH_ME_PATH = "/api/auth/me";
     private static final String HOME_WISHLIST_PATH = "/api/wishlists";
     /**
@@ -168,6 +172,12 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         ServerHttpRequest request = exchange.getRequest();
         String host = request.getURI().getHost();
         String path = request.getURI().getPath();
+
+        // 보호 호스트에서도 401/로그인 이동 대신 차단 라우트의 404 가 나가게 한다(gateway#442).
+        Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
+        if (route != null && API_DOCS_BLOCK_ROUTE_ID.equals(route.getId())) {
+            return chain.filter(exchange);
+        }
 
         if (isOptionalAuthPath(host, path) || properties.getOptionalAuthHosts().contains(host)) {
             return attachUserHeadersIfPresent(exchange, chain);
