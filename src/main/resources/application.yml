@@ -93,6 +93,17 @@ spring:
                   pool:
                      max-idle-time: 4s
                routes:
+               # 백엔드 API 스펙·Swagger UI 를 공개 도메인에서 열지 않는다(gateway#442). 백엔드는 스펙 생성기를 테스트
+               # 의존성으로만 쓰므로 운영에 이 경로가 없지만, 나중에 런타임으로 들어가거나 /** 라우트가 생겨도
+               # 새지 않게 모든 라우트보다 앞에서 막는다. JwtAuthenticationFilter 도 이 라우트 id 를 보고
+               # 로그인 여부와 무관하게 404 를 내보낸다. ApiDocsBlockRouteTest 가 순서와 응답을 고정한다.
+               -  id: api-docs-block
+                  predicates:
+                  - Host=posselect.com,*.posselect.com
+                  - Path=/v3/api-docs,/v3/api-docs/**,/v3/api-docs.yaml,/swagger-ui.html,/swagger-ui,/swagger-ui/**
+                  filters:
+                  - SetStatus=404
+                  uri: no://op
                -  id: tool
                   predicates:
                   - Host=tool.leedohyun.com
